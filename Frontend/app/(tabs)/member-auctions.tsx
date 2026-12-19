@@ -5,16 +5,17 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LocalizedText as Text } from '../../components/LocalizedText';
+import { ErrorState } from '../../components/ErrorState';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Svg, { Path } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
-import { supabase } from '../../lib/supabase';
+import { isConnectionProblem, supabase } from '../../lib/supabase';
 import { Colors, Shadows } from '../../lib/constants';
 import { formatPaise } from '../../lib/hooks/useDashboard';
 import { useMemberSession } from '../../lib/MemberSessionContext';
 import { useTranslation } from 'react-i18next';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { localeForLanguage } from '../../lib/i18n';
+import i18n, { localeForLanguage } from '../../lib/i18n';
 
 // ─── Types ───────────────────────────────────────────────────
 type BidRow = {
@@ -70,10 +71,12 @@ function useAuctionsList(memberId: string | null) {
 
       const auctionIds = auctions.map(a => a.id);
 
-      const [{ data: joinedRows }, { data: bidRows }] = await Promise.all([
+      const [{ data: joinedRows, error: joinedError }, { data: bidRows, error: bidsError }] = await Promise.all([
         supabase.from('auction_participants').select('auction_id').eq('customer_id', memberId).in('auction_id', auctionIds),
         supabase.from('auction_bids').select('id, auction_id, bid_amount, placed_at, is_retracted').eq('customer_id', memberId).in('auction_id', auctionIds).order('placed_at', { ascending: false }),
       ]);
+
+      if (joinedError || bidsError) throw joinedError || bidsError;
 
       const joinedSet = new Set((joinedRows || []).map((r: any) => r.auction_id));
       const bidsByAuction: Record<string, BidRow[]> = {};
@@ -92,6 +95,11 @@ function useAuctionsList(memberId: string | null) {
   });
 }
 
+/** Database rules already speak plainly; a raw network failure does not. */
+function friendlyError(error: Error): string {
+  return isConnectionProblem(error) ? i18n.t('errors.noConnection') : error.message;
+}
+
 // ─── Mutations ────────────────────────────────────────────────
 function useJoinAuction() {
   const { t } = useTranslation();
@@ -102,13 +110,14 @@ function useJoinAuction() {
       if (existing) return;
       const { error } = await supabase.from('auction_participants').insert({ auction_id: auctionId, customer_id: customerId });
       if (error) {
+        if (error.code === '23505') return; // already joined (double tap)
         if (error.message?.includes('not part of this chit group'))
           throw new Error(t('auctions.notEnrolled'));
         throw new Error(error.message);
       }
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['auctions-list'] }),
-    onError: (e: Error) => Alert.alert(t('auctions.cannotJoin'), e.message),
+    onError: (e: Error) => Alert.alert(t('auctions.cannotJoin'), friendlyError(e)),
   });
 }
 
@@ -128,7 +137,11 @@ function usePlaceBid() {
       if (error) throw new Error(error.message);
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['auctions-list'] }),
-    onError: (e: Error) => Alert.alert(t('auctions.bidFailed'), e.message),
+    onError: (e: Error) => {
+      // Someone else may have just bid higher: show the current figure.
+      qc.invalidateQueries({ queryKey: ['auctions-list'] });
+      Alert.alert(t('auctions.bidFailed'), friendlyError(e));
+    },
   });
 }
 
@@ -157,7 +170,7 @@ function useRetractBid() {
       // round-trips raced concurrent bids/retracts and could leave a stale value.
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['auctions-list'] }),
-    onError: (e: Error) => Alert.alert(t('auctions.retractFailed'), e.message),
+    onError: (e: Error) => Alert.alert(t('auctions.retractFailed'), friendlyError(e)),
   });
 }
 
@@ -278,8 +291,11 @@ function AuctionCard({ auction }: { auction: AuctionDetail }) {
         {
           text: t('auctions.placeBid'),
           onPress: () => {
-            placeBid({ auctionId: auction.id, amount: amountPaise, customerId: memberId, bidderName: memberProfile?.full_name });
-            setBidAmount('');
+            // Keep the typed amount if the bid is refused, so it can be corrected.
+            placeBid(
+              { auctionId: auction.id, amount: amountPaise, customerId: memberId, bidderName: memberProfile?.full_name },
+              { onSuccess: () => setBidAmount('') },
+            );
           },
         },
       ]
@@ -342,17 +358,17 @@ function AuctionCard({ auction }: { auction: AuctionDetail }) {
         </View>
 
         <View style={s.statsGrid}>
-          <View>
+          <View style={{ flex: 1 }}>
             <Text style={s.statLabel}>{t('auctions.minDiscount')}</Text>
-            <Text style={s.statVal}>{formatPaise(minBid)}</Text>
+            <Text style={s.statVal} numberOfLines={1} adjustsFontSizeToFit>{formatPaise(minBid)}</Text>
           </View>
-          <View style={{ alignItems: 'center' }}>
+          <View style={{ flex: 1 }}>
             <Text style={s.statLabel}>{t('auctions.winnerGets')}</Text>
-            <Text style={[s.statVal, { color: Colors.primary }]}>{formatPaise(currentWinnerPrize)}</Text>
+            <Text style={[s.statVal, { color: Colors.primary }]} numberOfLines={1} adjustsFontSizeToFit>{formatPaise(currentWinnerPrize)}</Text>
           </View>
-          <View style={{ alignItems: 'flex-end' }}>
+          <View style={{ flex: 1 }}>
             <Text style={s.statLabel}>{t('auctions.maxDiscount')}</Text>
-            <Text style={s.statVal}>{formatPaise(maxBid)}</Text>
+            <Text style={s.statVal} numberOfLines={1} adjustsFontSizeToFit>{formatPaise(maxBid)}</Text>
           </View>
         </View>
       </View>
@@ -478,7 +494,7 @@ function AuctionCard({ auction }: { auction: AuctionDetail }) {
 export default function AuctionsScreen() {
   const { t } = useTranslation();
   const { memberId, isLoading: sessionLoading } = useMemberSession();
-  const { data: auctions, isLoading, isRefetching, refetch } = useAuctionsList(memberId);
+  const { data: auctions, isLoading, isRefetching, error, refetch } = useAuctionsList(memberId);
   const queryClient = useQueryClient();
 
   useEffect(() => {
@@ -516,6 +532,8 @@ export default function AuctionsScreen() {
             <MaterialCommunityIcons name="lock-outline" size={40} color="#94A3B8" />
             <Text style={s.emptyTitle}>{t('auctions.signInToView')}</Text>
           </View>
+        ) : error && !auctions ? (
+          <ErrorState onRetry={() => { void refetch(); }} retrying={isRefetching} />
         ) : !auctions || auctions.length === 0 ? (
           <View style={s.emptyContainer}>
             <MaterialCommunityIcons name="gavel" size={40} color="#94A3B8" />
@@ -561,9 +579,9 @@ const s = StyleSheet.create({
   currentBidAmt: { fontFamily: 'SpaceGrotesk_700Bold', fontSize: 24, color: '#10B981', letterSpacing: -0.5 },
   progressTrack: { height: 8, backgroundColor: '#E2E8F0', borderRadius: 100, overflow: 'hidden' },
   progressFill: { height: '100%', backgroundColor: '#10B981', borderRadius: 100 },
-  statsGrid: { flexDirection: 'row', justifyContent: 'space-between', paddingTop: 8, borderTopWidth: 1, borderTopColor: '#E2E8F0' },
-  statLabel: { fontFamily: 'Inter_600SemiBold', fontSize: 9, color: '#94A3B8', letterSpacing: 0.8, textTransform: 'uppercase' },
-  statVal: { fontFamily: 'SpaceGrotesk_700Bold', fontSize: 16, color: '#0B1C30' },
+  statsGrid: { flexDirection: 'row', justifyContent: 'space-between', gap: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#E2E8F0' },
+  statLabel: { fontFamily: 'Inter_600SemiBold', fontSize: 11, color: '#64748B' },
+  statVal: { fontFamily: 'SpaceGrotesk_700Bold', fontSize: 14, color: '#0B1C30' },
 
   myBidBox: { borderRadius: 16, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 10 },
   myBidBoxWinning: { backgroundColor: '#F0FDF4', borderWidth: 1, borderColor: '#BBF7D0' },

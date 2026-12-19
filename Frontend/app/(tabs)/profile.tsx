@@ -5,6 +5,9 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LocalizedText as Text } from '../../components/LocalizedText';
+import { ErrorState } from '../../components/ErrorState';
+import { openSupport } from '../../lib/support';
+import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import Svg, { Path } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
@@ -46,7 +49,7 @@ function InfoRow({ label, value, dimmed = false }: { label: string; value?: stri
 
 export default function ProfileScreen() {
   const router = useRouter();
-  const { memberId, memberProfile, refreshProfile, logout } = useMemberSession();
+  const { memberId, memberProfile, profileFailed, refreshProfile, logout } = useMemberSession();
   const { data: chits, isRefetching: chitsRefreshing, refetch: refetchChits } = useActiveChits(memberId);
   const { data: stats, isRefetching: statsRefreshing, refetch: refetchStats } = useDashboardStats(memberId);
   const { t, i18n } = useTranslation();
@@ -143,7 +146,8 @@ export default function ProfileScreen() {
       Alert.alert(t('profile.saved'), t('profile.savedMessage'));
     } catch (err: any) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      Alert.alert(t('common.error'), err.message ?? t('profile.saveFailed'));
+      console.warn('Profile save failed:', err?.message);
+      Alert.alert(t('common.error'), t('profile.saveFailed'));
     } finally {
       setSaving(false);
     }
@@ -198,7 +202,16 @@ export default function ProfileScreen() {
   if (!memberProfile) {
     return (
       <SafeAreaView style={s.safe}>
-        <ActivityIndicator style={{ flex: 1 }} size="large" color={Colors.primary} />
+        {profileFailed ? (
+          <ErrorState
+            title={t('errors.profileFailed')}
+            onRetry={() => { void refreshProfile(); }}
+            secondaryLabel={t('profile.signOut')}
+            onSecondary={handleLogout}
+          />
+        ) : (
+          <ActivityIndicator style={{ flex: 1 }} size="large" color={Colors.primary} />
+        )}
       </SafeAreaView>
     );
   }
@@ -350,7 +363,7 @@ export default function ProfileScreen() {
                     </TouchableOpacity>
                     {showStateDD && (
                       <ScrollView style={s.dropdown} nestedScrollEnabled>
-                        {INDIAN_STATES.filter(st => st.toLowerCase().includes(stateForm.toLowerCase())).map(st => (
+                        {INDIAN_STATES.map(st => (
                           <TouchableOpacity key={st} style={s.dropdownItem} onPress={() => { setStateForm(st); setShowStateDD(false); }}>
                             <Text style={s.dropdownItemText}>{st}</Text>
                           </TouchableOpacity>
@@ -476,6 +489,18 @@ export default function ProfileScreen() {
             </TouchableOpacity>
           )}
 
+          {/* Support */}
+          {!editMode && (
+            <TouchableOpacity
+              style={s.privacyBtn}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              onPress={() => { openSupport().catch(() => Alert.alert(t('login.contactSupport'), t('errors.supportUnavailable'))); }}
+            >
+              <Text style={s.privacyBtnTxt}>{t('login.contactSupport')}</Text>
+            </TouchableOpacity>
+          )}
+
           {/* Privacy Policy */}
           {!editMode && (
             <TouchableOpacity
@@ -504,7 +529,7 @@ export default function ProfileScreen() {
             </TouchableOpacity>
           )}
 
-          <Text style={s.version}>VSYK CHITS · App v4.2.0</Text>
+          <Text style={s.version}>VSYK CHITS · v{Constants.expoConfig?.version ?? ''}</Text>
           <View style={{ height: 100 }} />
         </ScrollView>
       </KeyboardAvoidingView>

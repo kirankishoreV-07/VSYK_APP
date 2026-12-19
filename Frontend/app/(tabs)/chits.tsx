@@ -5,6 +5,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LocalizedText as Text } from '../../components/LocalizedText';
+import { ErrorState } from '../../components/ErrorState';
+import { ONLINE_PAYMENTS_ENABLED } from '../../lib/support';
 import { useRouter } from 'expo-router';
 import Svg, { Path } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
@@ -35,8 +37,9 @@ function isUnaccountedGroup(chit: ActiveChit): boolean {
   return chit.chit_group.accounting_type === 'unaccounted';
 }
 
-function getStatusKey(chit: ActiveChit): 'completed' | 'bidding' | 'dueSoon' | 'cashOnly' | 'active' {
-  if (chit.bid_status === 'completed') return 'completed';
+function getStatusKey(chit: ActiveChit): 'draft' | 'completed' | 'bidding' | 'dueSoon' | 'cashOnly' | 'active' {
+  if (chit.bid_status === 'completed' || chit.bid_status === 'foreclosed' || chit.chit_group.status === 'completed') return 'completed';
+  if (chit.chit_group.status === 'draft') return 'draft';
   if (chit.bid_status === 'bidding') return 'bidding';
   if (isDueSoon(chit)) return 'dueSoon';
   if (isUnaccountedGroup(chit)) return 'cashOnly';
@@ -44,6 +47,7 @@ function getStatusKey(chit: ActiveChit): 'completed' | 'bidding' | 'dueSoon' | '
 }
 
 function getStatusColor(status: ReturnType<typeof getStatusKey>, isUnaccounted: boolean): string {
+  if (status === 'draft') return '#64748B';
   if (status === 'cashOnly' || isUnaccounted) return UNAUTHORED_THEME.accent;
   if (status === 'dueSoon') return '#F59E0B';
   if (status === 'completed') return '#10B981';
@@ -120,7 +124,7 @@ function ChitCard({ item }: { item: ActiveChit }) {
           </Text>
         </View>
         {/* Hide Pay Now button for unaccounted groups */}
-        {!isUnaccounted && isDue ? (
+        {ONLINE_PAYMENTS_ENABLED && !isUnaccounted && isDue ? (
           <TouchableOpacity
             style={styles.payNowBtn}
             onPress={() => {
@@ -180,7 +184,7 @@ export default function ChitsScreen() {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterKey>('all');
 
-  const { data: chits, isLoading, isRefetching, refetch } = useActiveChits(memberId);
+  const { data: chits, isLoading, isRefetching, error, refetch } = useActiveChits(memberId, true);
 
   useEffect(() => {
     if (!memberId) return;
@@ -205,9 +209,9 @@ export default function ChitsScreen() {
     let list = chits;
 
     // Filter by status
-    if (filter === 'active') list = list.filter(c => c.bid_status === 'active' && !isDueSoon(c));
-    else if (filter === 'due_soon') list = list.filter(isDueSoon);
-    else if (filter === 'completed') list = list.filter(c => c.bid_status === 'completed');
+    if (filter === 'active') list = list.filter(c => getStatusKey(c) !== 'completed');
+    else if (filter === 'due_soon') list = list.filter(c => getStatusKey(c) === 'dueSoon');
+    else if (filter === 'completed') list = list.filter(c => getStatusKey(c) === 'completed');
 
     // Filter by search
     if (search.trim()) {
@@ -274,6 +278,8 @@ export default function ChitsScreen() {
             <SkeletonCard />
             <SkeletonCard />
           </>
+        ) : error ? (
+          <ErrorState onRetry={() => { void refetch(); }} retrying={isRefetching} />
         ) : filtered.length === 0 ? (
           <View style={styles.emptyContainer}>
             <MaterialCommunityIcons name="folder-search-outline" size={40} color="#94A3B8" />

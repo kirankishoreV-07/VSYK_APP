@@ -14,6 +14,7 @@ import { AppLogo } from '../../../../components/AppLogo';
 import Svg, { Path } from 'react-native-svg';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../../../../lib/supabase';
+import { LoadErrorBanner } from '../../../../components/admin/LoadErrorBanner';
 import { dedupeAuctionCycles } from '../../../../lib/chitPayments';
 import { AuctionSettlementModal } from '../../../../components/admin/customers/AuctionSettlementModal';
 import {
@@ -31,6 +32,7 @@ export default function GroupMembersPage() {
   const [auctions, setAuctions] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const [selectedMember, setSelectedMember] = useState<GroupMemberWithTicket | null>(null);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
@@ -62,6 +64,7 @@ export default function GroupMembersPage() {
       if (data) setGroup(data);
     } catch (err) {
       console.error('Error fetching group:', err);
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -70,28 +73,33 @@ export default function GroupMembersPage() {
   const fetchMembers = useCallback(async () => {
     if (!group?.id) return;
     try {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('chit_members')
         .select('*, customers(full_name, phone, customer_id)')
         .eq('chit_group_id', group.id)
         .order('ticket_number', { ascending: true });
+      if (error) throw error;
       setMembers(data || []);
+      setLoadFailed(false);
     } catch (err) {
       console.error('Error fetching members:', err);
+      setLoadFailed(true);
     }
   }, [group?.id]);
 
   const fetchAuctions = useCallback(async () => {
     if (!group?.id) return;
     try {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('auctions')
         .select('*')
         .eq('chit_group_id', group.id)
         .order('auction_number', { ascending: false });
+      if (error) throw error;
       setAuctions(data || []);
     } catch (err) {
       console.error('Error fetching auctions:', err);
+      setLoadFailed(true);
     }
   }, [group?.id]);
 
@@ -198,6 +206,7 @@ export default function GroupMembersPage() {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#005E7D" />
         }
       >
+        <LoadErrorBanner visible={loadFailed} onRetry={() => { void onRefresh(); }} />
         <View style={styles.membersSection}>
           <Text style={styles.sectionTitle}>Enrolled Members ({members.length})</Text>
           <Text style={styles.sectionHelper}>Tap a member to view transaction history.</Text>

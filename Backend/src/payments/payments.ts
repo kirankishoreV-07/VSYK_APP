@@ -8,6 +8,12 @@
 //
 //   POST /api/payments/razorpay/order   { paymentScheduleId, amount? }
 //   POST /api/payments/razorpay/verify  { orderId, paymentId, signature }
+//   POST /api/payments/razorpay/recover { paymentScheduleId }
+//   POST /api/payments/razorpay/webhook (called by Razorpay)
+//
+// A customer can pay and then lose signal, or close the app, before /verify
+// runs. The webhook records that payment anyway; /recover and /order also ask
+// Razorpay about the last open order first, so nobody is asked to pay twice.
 //
 // All secrets stay server-side. Ownership is enforced from the
 // authenticated session (Supabase JWT → customer_id), never from
@@ -20,6 +26,8 @@ import Razorpay from 'razorpay';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { notifyPartialPayment } from '../whatsapp/proactiveNotifications';
 import { requireAdminAuth } from '../middleware/adminAuth';
+import { onlinePaymentsEnabled } from '../config/features';
+import { getAuthedCustomerId } from '../middleware/memberAuth';
 
 // ── Pure application logic (unit-tested offline) ──────────────
 
@@ -116,22 +124,145 @@ function getAdmin(): SupabaseClient | null {
   return _admin;
 }
 
-// ── Auth: resolve the caller's customer from the Supabase JWT ──
+// ── Recording a captured payment (shared by verify, recover, webhook) ──
 
-interface AuthedCustomer { customerId: string; }
+interface OpenOrder {
+  razorpay_order_id: string;
+  customer_id: string;
+  chit_member_id: string;
+  payment_schedule_id: string;
+  amount: number;
+  status: string;
+}
 
-async function getAuthedCustomer(req: Request): Promise<AuthedCustomer | null> {
-  const admin = getAdmin();
-  if (!admin) return null;
-  const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
-  if (!token) return null;
+type RecordOutcome =
+  | { status: 'recorded'; body: Record<string, unknown> }
+  | { status: 'pending'; error: string }
+  | { status: 'rejected'; error: string }
+  | { status: 'reconciliation' }
+  | { status: 'error' };
 
-  const { data, error } = await admin.auth.getUser(token);
-  if (error || !data.user) return null;
-  const customerId = (data.user.user_metadata as any)?.customer_id as string | undefined;
-  if (!customerId) return null;
-  return { customerId };
+const ORDER_COLUMNS = 'razorpay_order_id, customer_id, chit_member_id, payment_schedule_id, amount, status';
+
+/** Apply one Razorpay payment to its order. Safe to call repeatedly. */
+async function recordPayment(
+  admin: SupabaseClient,
+  razorpay: Razorpay,
+  order: OpenOrder,
+  payment: any,
+): Promise<RecordOutcome> {
+  // Accounts without automatic capture leave a paid transaction "authorized",
+  // and Razorpay refunds it after a few days. Capture it for the exact amount.
+  if (
+    payment?.status === 'authorized'
+    && payment.order_id === order.razorpay_order_id
+    && Number(payment.amount) === Number(order.amount)
+  ) {
+    payment = await razorpay.payments.capture(payment.id, Number(order.amount), 'INR');
+  }
+
+  const validation = validateCapturedPayment(payment, order.razorpay_order_id, Number(order.amount || 0));
+  if (!validation.ok) {
+    // Never mark the order failed here: the same order can still be paid.
+    return validation.error === 'Payment not captured.'
+      ? { status: 'pending', error: 'Your bank has not confirmed this payment yet. Please do not pay again; check back in a few minutes.' }
+      : { status: 'rejected', error: validation.error || 'Payment could not be verified.' };
+  }
+
+  // Lock the order + schedule and apply every ledger change in one DB
+  // transaction. The RPC also rechecks the expected captured amount.
+  const { data, error } = await admin.rpc('apply_verified_payment', {
+    p_razorpay_order_id: order.razorpay_order_id,
+    p_razorpay_payment_id: payment.id,
+    p_customer_id: order.customer_id,
+    p_captured_amount: validation.capturedAmount,
+  });
+  if (error) {
+    console.error('[Payments] atomic apply failed:', error.message);
+    return { status: 'error' };
+  }
+  const result: any = Array.isArray(data) ? data[0] : data;
+  if (!result) return { status: 'error' };
+  if (result.result_status === 'reconciliation_required') {
+    console.error('[Payments] reconciliation required for order', order.razorpay_order_id);
+    return { status: 'reconciliation' };
+  }
+
+  // Only PARTIAL payments trigger a WhatsApp notification — full payment
+  // sends NO generic success message (by design). Deduped per
+  // (schedule, paymentId) so a retried/duplicate call can never send twice.
+  const partial = Number(result.applied_amount || 0) > 0 && !result.fully_paid;
+  if (partial && result.result_status === 'applied') {
+    notifyPartialPayment({
+      scheduleId: order.payment_schedule_id,
+      chitMemberId: order.chit_member_id,
+      paymentId: payment.id,
+      appliedAmount: Number(result.applied_amount),
+      remaining: result.remaining,
+    }).catch((e: any) => console.error('[Payments] partial notify error:', e?.message));
+  }
+
+  return {
+    status: 'recorded',
+    body: {
+      verified: true,
+      alreadyProcessed: result.result_status === 'already_processed',
+      fullyPaid: result.fully_paid,
+      partial,
+      appliedAmount: Number(result.applied_amount || 0),
+      paidAmount: Number(result.paid_amount || 0),
+      remaining: Number(result.remaining || 0),
+    },
+  };
+}
+
+const RECONCILE_BODY = {
+  verified: false,
+  reconciliationRequired: true,
+  error: 'We received your payment but need to check it by hand. Please contact support and do not pay again.',
+};
+
+function sendOutcome(res: Response, outcome: RecordOutcome) {
+  switch (outcome.status) {
+    case 'recorded': return res.json(outcome.body);
+    case 'pending': return res.status(202).json({ verified: false, pending: true, error: outcome.error });
+    case 'rejected': return res.status(400).json({ verified: false, error: outcome.error });
+    case 'reconciliation': return res.status(409).json(RECONCILE_BODY);
+    default: return res.status(500).json({ verified: false, error: 'Could not record payment safely.' });
+  }
+}
+
+/**
+ * Ask Razorpay whether the schedule's open order was already paid and record
+ * it if so. Throws when Razorpay cannot be reached: the caller must then stop
+ * rather than guess and let the customer pay a second time.
+ */
+async function recoverOpenOrder(
+  admin: SupabaseClient,
+  razorpay: Razorpay,
+  scheduleId: string,
+): Promise<{ order: OpenOrder | null; outcome: RecordOutcome | null }> {
+  const { data, error } = await admin
+    .from('payment_orders')
+    .select(ORDER_COLUMNS)
+    .eq('payment_schedule_id', scheduleId)
+    .eq('status', 'created')
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  const order = data as unknown as OpenOrder | null;
+  if (!order) return { order: null, outcome: null };
+
+  const attempts: any = await razorpay.orders.fetchPayments(order.razorpay_order_id);
+  const paid = (attempts?.items || []).find((p: any) => p.status === 'captured')
+    || (attempts?.items || []).find((p: any) => p.status === 'authorized');
+  if (!paid) return { order, outcome: null };
+  return { order, outcome: await recordPayment(admin, razorpay, order, paid) };
+}
+
+function signatureMatches(expectedHex: string, supplied: unknown): boolean {
+  const a = Buffer.from(expectedHex, 'utf8');
+  const b = Buffer.from(String(supplied || ''), 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 // ── Router ────────────────────────────────────────────────────
@@ -147,10 +278,13 @@ paymentsRouter.post('/razorpay/order', async (req: Request, res: Response) => {
   try {
     const razorpay = getRazorpay();
     const admin = getAdmin();
+    if (!onlinePaymentsEnabled()) {
+      return res.status(403).json({ error: 'Online payment is not available. Please pay through VSYK staff.' });
+    }
     if (!razorpay || !admin) return res.status(500).json({ error: 'Payments not configured.' });
 
-    const authed = await getAuthedCustomer(req);
-    if (!authed) return res.status(401).json({ error: 'Authentication required.' });
+    const customerId = await getAuthedCustomerId(admin, req);
+    if (!customerId) return res.status(401).json({ error: 'Authentication required.' });
 
     const { paymentScheduleId, amount } = req.body ?? {};
     if (!paymentScheduleId) return res.status(400).json({ error: 'paymentScheduleId is required.' });
@@ -166,7 +300,7 @@ paymentsRouter.post('/razorpay/order', async (req: Request, res: Response) => {
     if (!schedule) return res.status(404).json({ error: 'Schedule not found.' });
 
     const ownerCustomerId = (schedule as any).chit_members?.customer_id;
-    if (ownerCustomerId !== authed.customerId) {
+    if (ownerCustomerId !== customerId) {
       // IDOR guard: never let a member pay/inspect another member's schedule.
       return res.status(403).json({ error: 'Not authorized for this schedule.' });
     }
@@ -186,16 +320,33 @@ paymentsRouter.post('/razorpay/order', async (req: Request, res: Response) => {
       payAmount = Math.min(req2, remaining);
     }
 
+    // Was the previous attempt paid but never recorded? Settle that instead.
+    let open: Awaited<ReturnType<typeof recoverOpenOrder>>;
+    try {
+      open = await recoverOpenOrder(admin, razorpay, (schedule as any).id);
+    } catch (e: any) {
+      console.error('[Payments] open order check failed:', e?.message || e?.error?.description || e);
+      return res.status(503).json({ error: 'We could not check your previous payment. Please try again in a moment.' });
+    }
+    if (open.outcome) {
+      if (open.outcome.status === 'recorded') return res.json({ ...open.outcome.body, alreadyPaid: true });
+      return sendOutcome(res, open.outcome);
+    }
+    // Same amount, still unpaid: reuse it so two checkouts can never both be paid.
+    if (open.order && Number(open.order.amount) === payAmount) {
+      return res.json({ id: open.order.razorpay_order_id, amount: payAmount, currency: 'INR', keyId: RAZORPAY_KEY_ID });
+    }
+
     const order = await razorpay.orders.create({
       amount: payAmount,
       currency: 'INR',
       receipt: `sch-${paymentScheduleId}`.slice(0, 40),
-      notes: { paymentScheduleId, customerId: authed.customerId },
+      notes: { paymentScheduleId, customerId },
     });
 
     const { error: insErr } = await admin.rpc('register_payment_order', {
       p_razorpay_order_id: order.id,
-      p_customer_id: authed.customerId,
+      p_customer_id: customerId,
       p_chit_member_id: (schedule as any).chit_member_id,
       p_payment_schedule_id: (schedule as any).id,
       p_month_number: (schedule as any).month_number,
@@ -226,8 +377,8 @@ paymentsRouter.post('/razorpay/verify', async (req: Request, res: Response) => {
       return res.status(500).json({ error: 'Payments not configured.' });
     }
 
-    const authed = await getAuthedCustomer(req);
-    if (!authed) return res.status(401).json({ error: 'Authentication required.' });
+    const customerId = await getAuthedCustomerId(admin, req);
+    if (!customerId) return res.status(401).json({ error: 'Authentication required.' });
 
     const { orderId, paymentId, signature } = req.body ?? {};
     if (!orderId || !paymentId || !signature) {
@@ -239,19 +390,19 @@ paymentsRouter.post('/razorpay/verify', async (req: Request, res: Response) => {
       .createHmac('sha256', RAZORPAY_KEY_SECRET)
       .update(`${orderId}|${paymentId}`)
       .digest('hex');
-    if (expected !== signature) {
+    if (!signatureMatches(expected, signature)) {
       return res.status(400).json({ verified: false, error: 'Invalid signature.' });
     }
 
     // 2. Load our order intent; enforce ownership.
     const { data: order, error: ordErr } = await admin
       .from('payment_orders')
-      .select('id, customer_id, chit_member_id, payment_schedule_id, month_number, amount, status, razorpay_payment_id')
+      .select(`${ORDER_COLUMNS}, razorpay_payment_id`)
       .eq('razorpay_order_id', orderId)
       .maybeSingle();
     if (ordErr) return res.status(500).json({ error: 'Could not load order.' });
     if (!order) return res.status(404).json({ error: 'Order not found.' });
-    if ((order as any).customer_id !== authed.customerId) {
+    if ((order as any).customer_id !== customerId) {
       return res.status(403).json({ error: 'Not authorized for this order.' });
     }
 
@@ -272,65 +423,96 @@ paymentsRouter.post('/razorpay/verify', async (req: Request, res: Response) => {
 
     // 4. Re-fetch the payment from Razorpay — trust Razorpay, not the client.
     const payment: any = await razorpay.payments.fetch(paymentId);
-    const validation = validateCapturedPayment(payment, orderId, Number((order as any).amount || 0));
-    if (!validation.ok) {
-      if (validation.error === 'Payment not captured.') {
-      await admin.from('payment_orders').update({ status: 'failed', updated_at: new Date().toISOString() }).eq('id', (order as any).id);
-      }
-      return res.status(400).json({ verified: false, error: validation.error });
-    }
-    const capturedAmount = validation.capturedAmount;
-
-    // 5. Lock the order + schedule and apply every ledger change in one DB
-    // transaction. The RPC also rechecks the expected captured amount.
-    const { data: applyRows, error: applyErr } = await admin.rpc('apply_verified_payment', {
-      p_razorpay_order_id: orderId,
-      p_razorpay_payment_id: paymentId,
-      p_customer_id: authed.customerId,
-      p_captured_amount: capturedAmount,
-    });
-    if (applyErr) {
-      console.error('[Payments] atomic apply failed:', applyErr.message);
-      return res.status(500).json({ error: 'Could not record payment safely.' });
-    }
-
-    const result: any = Array.isArray(applyRows) ? applyRows[0] : applyRows;
-    if (!result) return res.status(500).json({ error: 'Payment update returned no result.' });
-    if (result.result_status === 'reconciliation_required') {
-      return res.status(409).json({
-        verified: false,
-        reconciliationRequired: true,
-        error: 'Payment captured but needs reconciliation. Please contact support and do not pay again.',
-      });
-    }
-
-    // Only PARTIAL payments trigger a WhatsApp notification — full payment
-    // sends NO generic success message (by design). Deduped per
-    // (schedule, paymentId) so a retried/duplicate verify call can never
-    // send this twice for the same Razorpay payment.
-    const isPartial = Number(result.applied_amount || 0) > 0 && !result.fully_paid;
-    if (isPartial && result.result_status === 'applied') {
-      notifyPartialPayment({
-        scheduleId: (order as any).payment_schedule_id,
-        chitMemberId: (order as any).chit_member_id,
-        paymentId,
-        appliedAmount: Number(result.applied_amount),
-        remaining: result.remaining,
-      }).catch((e: any) => console.error('[Payments] partial notify error:', e?.message));
-    }
-
-    return res.json({
-      verified: true,
-      alreadyProcessed: result.result_status === 'already_processed',
-      fullyPaid: result.fully_paid,
-      partial: isPartial,
-      appliedAmount: Number(result.applied_amount || 0),
-      paidAmount: Number(result.paid_amount || 0),
-      remaining: result.remaining,
-    });
+    return sendOutcome(res, await recordPayment(admin, razorpay, order as unknown as OpenOrder, payment));
   } catch (error: any) {
     console.error('[Payments] verify error:', error?.message || error);
     return res.status(500).json({ error: 'Could not verify payment.' });
+  }
+});
+
+/**
+ * Check whether the caller's last attempt on an instalment went through.
+ * The app calls this when checkout ends without a clear answer.
+ */
+paymentsRouter.post('/razorpay/recover', async (req: Request, res: Response) => {
+  try {
+    const razorpay = getRazorpay();
+    const admin = getAdmin();
+    if (!razorpay || !admin) return res.status(500).json({ error: 'Payments not configured.' });
+
+    const customerId = await getAuthedCustomerId(admin, req);
+    if (!customerId) return res.status(401).json({ error: 'Authentication required.' });
+
+    const { paymentScheduleId } = req.body ?? {};
+    if (!paymentScheduleId) return res.status(400).json({ error: 'paymentScheduleId is required.' });
+    const { data: schedule, error } = await admin
+      .from('payment_schedules')
+      .select('id, amount, paid_amount, paid, chit_members ( customer_id )')
+      .eq('id', paymentScheduleId)
+      .maybeSingle();
+    if (error) return res.status(500).json({ error: 'Could not load schedule.' });
+    if (!schedule || (schedule as any).chit_members?.customer_id !== customerId) {
+      return res.status(404).json({ error: 'Schedule not found.' });
+    }
+
+    const { outcome } = await recoverOpenOrder(admin, razorpay, (schedule as any).id);
+    if (outcome) return sendOutcome(res, outcome);
+
+    // No unrecorded payment. Report the balance as it stands (the webhook may
+    // already have recorded it).
+    const s = schedule as any;
+    return res.json({
+      verified: false,
+      nothingToRecover: true,
+      fullyPaid: !!s.paid,
+      remaining: Math.max(0, Number(s.amount || 0) - Number(s.paid_amount || 0)),
+    });
+  } catch (error: any) {
+    console.error('[Payments] recover error:', error?.message || error?.error?.description || error);
+    return res.status(503).json({ error: 'Could not check the payment right now.' });
+  }
+});
+
+/**
+ * Razorpay server-to-server callback. Subscribe to payment.captured,
+ * payment.authorized and order.paid. Signed with RAZORPAY_WEBHOOK_SECRET over
+ * the raw request body. A non-2xx answer makes Razorpay retry.
+ */
+paymentsRouter.post('/razorpay/webhook', async (req: Request, res: Response) => {
+  const secret = process.env.RAZORPAY_WEBHOOK_SECRET || '';
+  const razorpay = getRazorpay();
+  const admin = getAdmin();
+  if (!secret || !razorpay || !admin) return res.status(503).json({ error: 'Webhook not configured.' });
+
+  const raw: Buffer | undefined = (req as any).rawBody;
+  const expected = crypto.createHmac('sha256', secret).update(raw || Buffer.alloc(0)).digest('hex');
+  if (!raw || !signatureMatches(expected, req.headers['x-razorpay-signature'])) {
+    return res.status(400).json({ error: 'Invalid signature.' });
+  }
+
+  try {
+    const claimed = req.body?.payload?.payment?.entity;
+    if (!claimed?.id || !claimed?.order_id || !['payment.captured', 'payment.authorized', 'order.paid'].includes(req.body?.event)) {
+      return res.json({ status: 'ignored' });
+    }
+    const { data: order, error } = await admin
+      .from('payment_orders')
+      .select(ORDER_COLUMNS)
+      .eq('razorpay_order_id', claimed.order_id)
+      .maybeSingle();
+    if (error) return res.status(500).json({ error: 'Could not load order.' });
+    // Not one of ours, or already dealt with.
+    if (!order || ['paid', 'reconciliation_required'].includes((order as any).status)) {
+      return res.json({ status: 'ignored' });
+    }
+
+    const payment: any = await razorpay.payments.fetch(claimed.id);
+    const outcome = await recordPayment(admin, razorpay, order as unknown as OpenOrder, payment);
+    if (outcome.status === 'error') return res.status(500).json({ error: 'Could not record payment.' });
+    return res.json({ status: outcome.status });
+  } catch (error: any) {
+    console.error('[Payments] webhook error:', error?.message || error?.error?.description || error);
+    return res.status(500).json({ error: 'Could not process webhook.' });
   }
 });
 

@@ -11,10 +11,11 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LocalizedText as Text } from '../../components/LocalizedText';
 import { useRouter } from 'expo-router';
-import Svg, { Circle, Path, G } from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { Colors, Shadows } from '../../lib/constants';
 import { AppLogo } from '../../components/AppLogo';
+import { ErrorState } from '../../components/ErrorState';
 import { useMemberSession } from '../../lib/MemberSessionContext';
 import { useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabase';
@@ -28,6 +29,7 @@ import {
   type ActiveChit,
   type UpcomingAuction,
 } from '../../lib/hooks/useDashboard';
+import { ONLINE_PAYMENTS_ENABLED } from '../../lib/support';
 import { useToggleReminder } from '../../lib/hooks/useReminder';
 import { useTranslation } from 'react-i18next';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -36,29 +38,12 @@ import { localeForLanguage, setAppLanguage } from '../../lib/i18n';
 
 const { width: SW } = Dimensions.get('window');
 
-// ─── Health Score Ring ────────────────────────────────────────
-function HealthScoreRing({ score }: { score: number }) {
-  const radius = 40;
-  const circumference = 2 * Math.PI * radius;
-  const offset = circumference - (score / 100) * circumference;
-  return (
-    <View style={styles.ringContainer}>
-      <Svg width={96} height={96} viewBox="0 0 96 96">
-        <G rotation="-90" origin="48,48">
-          <Circle cx={48} cy={48} r={radius} stroke="#F1F5F9" strokeWidth={8} fill="none" />
-          <Circle
-            cx={48} cy={48} r={radius}
-            stroke={Colors.secondary} strokeWidth={8} fill="none"
-            strokeDasharray={`${circumference}`}
-            strokeDashoffset={offset}
-            strokeLinecap="round"
-          />
-        </G>
-      </Svg>
-      <Text style={styles.ringScore}>{score}</Text>
-    </View>
-  );
-}
+const KYC_LOOK: Record<string, { icon: keyof typeof MaterialCommunityIcons.glyphMap; color: string; bg: string }> = {
+  verified: { icon: 'shield-check-outline', color: '#15803D', bg: '#DCFCE7' },
+  submitted: { icon: 'clock-outline', color: '#A16207', bg: '#FEF9C3' },
+  pending: { icon: 'clock-outline', color: '#A16207', bg: '#FEF9C3' },
+  rejected: { icon: 'alert-circle-outline', color: '#B91C1C', bg: '#FEE2E2' },
+};
 
 // ─── Skeleton Block ───────────────────────────────────────────
 function Skeleton({ w, h, radius = 8 }: { w: number | string; h: number; radius?: number }) {
@@ -73,6 +58,7 @@ function ChitCard({ item }: { item: ActiveChit }) {
   const router = useRouter();
   const group = item.chit_group;
   const progress = item.current_month / group.duration_months;
+  const canPayOnline = ONLINE_PAYMENTS_ENABLED && group.accounting_type !== 'unaccounted';
   const statusLabel = item.bid_status === 'bidding' ? t('common.bidding') : t('common.active');
   const statusColor = item.bid_status === 'bidding' ? '#F59E0B' : Colors.secondary;
 
@@ -82,7 +68,7 @@ function ChitCard({ item }: { item: ActiveChit }) {
       activeOpacity={0.85}
       onPress={() => {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-        router.push('/(tabs)/chits');
+        router.push(`/(tabs)/chit/${item.membership_id}`);
       }}
     >
       <View style={styles.chitCardHeader}>
@@ -125,7 +111,7 @@ function ChitCard({ item }: { item: ActiveChit }) {
                 router.push(`/(tabs)/chit/${item.membership_id}`);
               }}
             >
-              <Text style={styles.dashPayBtnText}>{t('common.payNow')}</Text>
+              <Text style={styles.dashPayBtnText}>{canPayOnline ? t('common.payNow') : t('common.details')}</Text>
             </TouchableOpacity>
           </>
         ) : (
@@ -215,12 +201,12 @@ function EmptyState({ message, icon }: { message: string; icon: keyof typeof Mat
 export default function HomeScreen() {
   const { t, i18n } = useTranslation();
   const router = useRouter();
-  const { memberId, memberProfile } = useMemberSession();
+  const { memberId, memberProfile, refreshProfile } = useMemberSession();
   const queryClient = useQueryClient();
 
-  const { data: stats, isLoading: statsLoading, isRefetching: statsRefreshing, refetch: refetchStats } = useDashboardStats(memberId);
+  const { data: stats, isLoading: statsLoading, isRefetching: statsRefreshing, error: statsError, refetch: refetchStats } = useDashboardStats(memberId);
   const { data: chits, isLoading: chitsLoading, isRefetching: chitsRefreshing, error: chitsError, refetch: refetchChits } = useActiveChits(memberId);
-  const { data: auctions, isLoading: auctionsLoading, isRefetching: auctionsRefreshing, refetch: refetchAuctions } = useUpcomingAuctions(memberId);
+  const { data: auctions, isLoading: auctionsLoading, isRefetching: auctionsRefreshing, error: auctionsError, refetch: refetchAuctions } = useUpcomingAuctions(memberId);
 
   const fallbackTotalValue = (chits ?? []).reduce((sum, chit) => sum + (chit.chit_group?.value ?? 0), 0);
   const totalPortfolioValue = stats?.total_portfolio_value ?? 0;
@@ -246,27 +232,9 @@ export default function HomeScreen() {
     };
   }, [memberId, queryClient]);
 
-  // Use KYC logic to set credit score for demo
-  let healthScore = 750;
-  if (memberProfile?.kyc_status === 'verified') healthScore = 850;
-  else if (memberProfile?.kyc_status === 'pending') healthScore = 650;
-  else if (memberProfile?.kyc_status === 'rejected') healthScore = 400;
-
-  const profileLoading = !memberProfile;
-  const healthLabel = healthScore >= 800
-    ? t('dashboard.healthExcellent')
-    : healthScore >= 650
-      ? t('dashboard.healthGood')
-      : healthScore >= 500
-        ? t('dashboard.healthFair')
-        : t('dashboard.healthNeedsAttention');
-  const healthSubtext = healthScore >= 800
-    ? t('dashboard.healthExcellentHelp')
-    : healthScore >= 650
-      ? t('dashboard.healthGoodHelp')
-      : healthScore >= 500
-        ? t('dashboard.healthFairHelp')
-        : t('dashboard.healthNeedsAttentionHelp');
+  const kycStatus = memberProfile?.kyc_status ?? 'pending';
+  const kycLook = KYC_LOOK[kycStatus] ?? KYC_LOOK.pending;
+  const loadFailed = !!(statsError || chitsError || auctionsError);
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -280,7 +248,7 @@ export default function HomeScreen() {
               <View style={styles.customerGreeting}>
                 <Text style={styles.customerGreetingLabel}>{t('dashboard.welcome')}</Text>
                 <Text style={styles.customerGreetingName} numberOfLines={1}>
-                  {`${memberProfile.gender?.toLowerCase().startsWith('f') ? 'MS.' : memberProfile.gender?.toLowerCase().startsWith('m') ? 'MR.' : 'MR./MS.'} ${memberProfile.full_name.toUpperCase()}`}
+                  {memberProfile.full_name}
                 </Text>
               </View>
             ) : null}
@@ -311,28 +279,38 @@ export default function HomeScreen() {
         }
       >
 
-        {/* ── Bento Grid: Health + Stats ── */}
+        {loadFailed && (
+          <ErrorState
+            onRetry={() => { void Promise.all([refreshProfile(), refetchStats(), refetchChits(), refetchAuctions()]); }}
+            retrying={statsRefreshing || chitsRefreshing || auctionsRefreshing}
+          />
+        )}
+
+        {/* ── Bento Grid: Account status + Stats ── */}
         <View style={styles.bentoGrid}>
-          {/* Health Card */}
+          {/* Account status: the KYC state staff recorded, nothing derived */}
           <View style={styles.healthCard}>
             <View style={styles.healthLeft}>
-              <Text style={styles.healthLabel}>{t('dashboard.portfolioHealth')}</Text>
-              {profileLoading ? (
+              <Text style={styles.healthLabel}>{t('dashboard.accountStatus')}</Text>
+              {!memberProfile ? (
                 <View style={{ gap: 8, marginTop: 4 }}>
                   <Skeleton w={140} h={28} radius={6} />
                   <Skeleton w={180} h={12} />
                 </View>
               ) : (
                 <>
-                  <Text style={styles.healthTitle}>{healthLabel}</Text>
-                  <Text style={styles.healthSub}>{healthSubtext}</Text>
+                  <Text style={styles.healthTitle}>{t(`dashboard.kycTitle.${kycStatus}`, { defaultValue: t('dashboard.kycTitle.pending') })}</Text>
+                  <Text style={styles.healthSub}>{t(`dashboard.kycHelp.${kycStatus}`, { defaultValue: t('dashboard.kycHelp.pending') })}</Text>
                 </>
               )}
             </View>
-            {profileLoading
-              ? <Skeleton w={96} h={96} radius={48} />
-              : <HealthScoreRing score={healthScore} />
-            }
+            {!memberProfile
+              ? <Skeleton w={64} h={64} radius={32} />
+              : (
+                <View style={[styles.kycIcon, { backgroundColor: kycLook.bg }]}>
+                  <MaterialCommunityIcons name={kycLook.icon} size={32} color={kycLook.color} />
+                </View>
+              )}
           </View>
 
           {/* Total Value */}
@@ -345,7 +323,7 @@ export default function HomeScreen() {
               </View>
             ) : (
               <>
-                <Text style={styles.statValue}>{formatPaise(displayTotalValue)}</Text>
+                <Text style={styles.statValue}>{statsError ? '—' : formatPaise(displayTotalValue)}</Text>
                 <View style={styles.statTrend}>
                   <Svg width={14} height={14} viewBox="0 0 24 24" fill={Colors.secondary}>
                     <Path d="M16 6l2.29 2.29-4.88 4.88-4-4L2 16.59 3.41 18l6-6 4 4 6.3-6.29L22 12V6z" />
@@ -366,7 +344,7 @@ export default function HomeScreen() {
               </View>
             ) : (
               <>
-                <Text style={styles.statValue}>{formatPaise(stats?.total_earnings ?? 0)}</Text>
+                <Text style={styles.statValue}>{statsError ? '—' : formatPaise(stats?.total_earnings ?? 0)}</Text>
                 <View style={styles.statTrend}>
                   <Svg width={14} height={14} viewBox="0 0 24 24" fill={Colors.secondary}>
                     <Path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z" />
@@ -384,6 +362,7 @@ export default function HomeScreen() {
             <Text style={styles.sectionTitle}>{t('dashboard.activeChits')}</Text>
             <TouchableOpacity
               style={styles.browseChitsBtn}
+              hitSlop={10}
               onPress={() => { Haptics.selectionAsync(); router.push('/(tabs)/chits'); }}
               activeOpacity={0.7}
             >
@@ -442,6 +421,8 @@ export default function HomeScreen() {
                 </View>
               ))}
             </View>
+          ) : auctionsError ? (
+            <EmptyState message={t('errors.loadFailed')} icon="alert-circle-outline" />
           ) : !auctions || auctions.length === 0 ? (
             <EmptyState message={t('dashboard.noUpcomingAuctions')} icon="calendar-clock-outline" />
           ) : (
@@ -500,8 +481,7 @@ const styles = StyleSheet.create({
   healthLabel: { fontFamily: 'Inter_600SemiBold', fontSize: 10, color: '#64748B', letterSpacing: 1, textTransform: 'uppercase' },
   healthTitle: { fontFamily: 'SpaceGrotesk_700Bold', fontSize: 28, color: Colors.primary, letterSpacing: -0.5 },
   healthSub: { fontFamily: 'Inter_400Regular', fontSize: 12, color: '#6F787E' },
-  ringContainer: { width: 96, height: 96, alignItems: 'center', justifyContent: 'center' },
-  ringScore: { position: 'absolute', fontFamily: 'SpaceGrotesk_700Bold', fontSize: 22, color: Colors.primary },
+  kycIcon: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center' },
   statCard: {
     flex: 1, backgroundColor: '#FFFFFF', borderRadius: 20, padding: 16, gap: 4,
     borderWidth: 1, borderColor: '#F1F5F9', minHeight: 100, ...Shadows.subtle,

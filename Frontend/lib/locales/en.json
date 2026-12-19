@@ -100,18 +100,18 @@
     "remainingAmount": "{{amount}} remaining", "save": "Save", "skip": "Skip",
     "somethingWentWrong": "Something went wrong", "submit": "Submit", "totalPaid": "Total paid",
     "tryAgain": "Please try again.", "tryDifferentSearch": "Try a different search term.",
-    "viewAll": "View all", "viewDetails": "View details", "winner": "Winner"
+    "viewAll": "View all", "viewDetails": "View details", "winner": "Winner",
+    "retry": "Try again"
   },
   "login": {
     "welcomeBack": "Welcome back", "welcomeSubtitle": "Access your chit account securely.", "member": "Customer",
-    "registeredPhone": "REGISTERED MOBILE NUMBER", "phonePlaceholder": "Enter 10-digit mobile number",
+    "registeredPhone": "REGISTERED MOBILE NUMBER", "phonePlaceholder": "10-digit number",
     "otpWhatsAppHelp": "We will send a verification code to your registered WhatsApp number.",
     "sendOtp": "Send OTP", "sending": "Sending...", "enterOtp": "ENTER 6-DIGIT OTP",
-    "changeNumber": "Change number", "sentToWhatsApp": "A verification code was sent to +91 {{phone}} on WhatsApp.",
+    "changeNumber": "Change number", "sentToWhatsApp": "If +91 {{phone}} is registered with an active chit, a code is on its way on WhatsApp. No code after a minute? Contact support.",
     "verifyLogin": "Verify and sign in", "verifying": "Verifying...", "resendIn": "Resend OTP in {{seconds}}s",
-    "resendOtp": "Resend OTP", "enableBiometric": "Enable biometric login", "biometricTypes": "Face ID or fingerprint",
+    "resendOtp": "Resend OTP",
     "needHelp": "Need help signing in?", "contactSupport": "Contact support",
-    "securedBy": "Secured by VSYK Quantum Vault", "encryption": "v2.4.0 · Enterprise-grade encryption",
     "changeLanguage": "Change language", "invalidNumber": "Invalid mobile number",
     "invalidNumberMessage": "Enter your registered 10-digit mobile number.", "otpSendFailed": "Could not send OTP",
     "invalidOtp": "Invalid OTP", "invalidOtpMessage": "Enter the 6-digit verification code.",
@@ -138,23 +138,22 @@
     },
     "steps": {
       "joinGroup": "Join a group", "joinGroupSub": "Choose a value and tenure that fit your plan.",
-      "payMonthly": "Pay each month", "payMonthlySub": "Make your scheduled instalment securely.",
+      "payMonthly": "Pay each month", "payMonthlySub": "Pay your scheduled instalment on time.",
       "bidMonthly": "Take part in auctions", "bidMonthlySub": "Bid transparently when you are eligible.",
       "winnerGets": "Receive the prize", "winnerGetsSub": "The declared winner receives the verified payout.",
       "othersEarn": "Complete the tenure", "othersEarnSub": "Continue regular instalments until the group is completed."
     }
   },
   "dashboard": {
-    "welcome": "WELCOME", "portfolioHealth": "Portfolio health", "totalValue": "Total value",
+    "welcome": "WELCOME", "totalValue": "Total value",
     "activeChits": "Active chits", "earnings": "Earnings", "dividends": "Dividends",
     "nextPayment": "Next payment", "allPaymentsUpToDate": "All payments are up to date",
     "remindMe": "Remind me", "reminderSet": "Reminder set", "chitsLoadFailed": "Unable to load your chits.",
     "noActiveChits": "No active chits", "noActiveChitsHelp": "Explore available groups to begin.",
     "browseChits": "Browse chits", "upcomingAuctions": "Upcoming auctions", "noUpcomingAuctions": "No upcoming auctions",
-    "healthExcellent": "Excellent", "healthExcellentHelp": "Your account is in excellent standing.",
-    "healthGood": "Good", "healthGoodHelp": "Your account is progressing well.",
-    "healthFair": "Fair", "healthFairHelp": "Regular payments can improve your account standing.",
-    "healthNeedsAttention": "Needs attention", "healthNeedsAttentionHelp": "Review pending payments to improve your account standing."
+    "accountStatus": "Account status",
+    "kycTitle": {"verified": "KYC verified", "submitted": "KYC under review", "pending": "KYC pending", "rejected": "KYC needs attention"},
+    "kycHelp": {"verified": "Your identity details have been verified.", "submitted": "VSYK staff are reviewing your details.", "pending": "Share your ID details with VSYK staff to complete verification.", "rejected": "Please contact VSYK staff to correct your details."}
   },
   "chits": {
     "title": "My chits", "searchPlaceholder": "Search chit groups", "nextInstallment": "Next instalment",
@@ -214,23 +213,31 @@
     "title": "Chit details", "notFound": "Chit details not found", "noSchedule": "No payment schedule is available yet.", "chitValue": "Chit value",
     "monthlyDue": "Monthly instalment", "duration": "Duration", "installmentCount": "{{count}} instalments",
     "prize": "Prize amount: {{amount}}", "paymentTimeline": "Payment timeline", "monthPeriod": "Month {{month}} · {{from}} – {{to}}",
-    "originalDue": "Original due: {{amount}}", "dividend": "Dividend: {{amount}}",
+    "dividend": "Dividend: {{amount}}",
     "paidRemaining": "Paid {{paid}} · {{remaining}} remaining", "dueAmount": "Amount due: {{amount}}",
     "dueInDays": "Due in {{days}} days", "scheduledNotDue": "Scheduled · Not yet due",
     "payableAfterAuction": "Month {{month}} is payable after the auction is settled", "monthFullyPaid": "Month {{month}} is fully paid.",
-    "paidOnline": "Paid online", "paidCash": "Paid in cash", "partialCash": "Paid {{amount}} in cash on {{date}}",
+    "paidCash": "Paid in cash", "partialCash": "Paid {{amount}} in cash on {{date}}",
     "cashBalance": "{{amount}} cash balance pending", "cashDue": "{{amount}} cash payment due",
     "cashStaffRecord": "A VSYK staff member will record this cash payment.", "fullySettled": "Fully settled",
     "payInstallment": "Pay instalment", "payOverdue": "Pay overdue amount", "payRemaining": "Pay remaining amount",
     "payPartial": "Pay a partial amount", "payFull": "Pay full amount", "amountPlaceholder": "Enter amount in rupees",
     "maximumAmount": "Maximum {{amount}}", "invalidPartial": "Enter an amount between ₹1 and {{amount}}.",
     "alreadyPaid": " · {{amount}} already paid", "paymentUnavailable": "Payment unavailable",
-    "paymentUnavailableHelp": "Online payments require the installed VSYK development or release app.",
-    "orderFailed": "Could not start payment", "paymentFailed": "Payment failed",
-    "verificationFailed": "Payment verification failed", "paymentSuccessful": "Payment successful",
+    "paymentUnavailableHelp": "Online payment is not available in this version of the app. Please pay through VSYK staff.",
+    "orderFailed": "Could not start payment",
+    "paymentSuccessful": "Payment successful",
     "receivedPending": " · Received {{received}} · {{pending}} pending", "partialRecorded": "Partial payment recorded",
     "partialRecordedMessage": "Your payment of {{amount}} was recorded. {{remaining}} remains.",
-    "paymentError": "We could not complete this payment.", "paidCashDetails": "Paid {{amount}} in cash on {{date}}"
+    "paidCashDetails": "Paid {{amount}} in cash on {{date}}",
+    "payThroughStaff": "Please pay this instalment through VSYK staff.",
+    "checkStatus": "Check status",
+    "confirmingTitle": "Confirming your payment",
+    "confirmingHelp": "We could not confirm this payment yet. If money has left your account, do not pay again. Check the status in a few minutes.",
+    "noPaymentFound": "No payment received",
+    "noPaymentFoundHelp": "We have not received a payment. {{remaining}} is still due.",
+    "notCompleted": "Payment not completed",
+    "notCompletedHelp": "No payment was received. You can try again whenever you are ready."
   },
   "historyDetail": {
     "accountedGroup": "Accounted group", "cashOnlyGroup": "Cash-only group", "paymentBreakdown": "Payment breakdown",
@@ -253,7 +260,7 @@
     "title": "Nominees", "header": "Nominee allocation", "headerHelp": "Review the beneficiaries linked to your account.",
     "totalAllocation": "Total allocation", "fullyAllocated": "Allocation is complete",
     "needsAllocation": "{{percent}}% remains to be allocated", "loading": "Loading nominees...",
-    "empty": "No nominees have been added. Contact VSYK staff to add one.", "share": "{{percent}}% share", "add": "Add nominee"
+    "empty": "No nominees have been added. Contact VSYK staff to add one.", "share": "{{percent}}% share"
   },
   "foreclosure": {
     "title": "Exit and foreclosure", "highImpact": "Important financial request",
@@ -271,7 +278,7 @@
     "submissionFailedHelp": "The exit request could not be submitted."
   },
   "privacy": {
-    "title": "Privacy policy", "updated": "Last updated: 6 September 2026",
+    "title": "Privacy policy", "updated": "Last updated: 19 December 2026",
     "collectTitle": "Information we collect",
     "collectBody": "We collect identity, contact, KYC, chit membership, payment, auction, nominee, device and support information needed to provide and secure VSYK Chits services.",
     "whatsappTitle": "WhatsApp communication",
@@ -279,22 +286,12 @@
     "useTitle": "How we use information",
     "useBody": "We use information to verify your identity, administer chit groups, process authorised transactions, provide receipts, prevent fraud, meet legal duties and support your account.",
     "paymentTitle": "Payments and financial data",
-    "paymentBody": "Online payments are processed by an authorised payment provider. VSYK does not ask you to enter card or banking passwords in this app. Transaction references and status are retained for reconciliation and receipts.",
+    "paymentBody": "When online payment is offered, it is processed by an authorised payment provider. VSYK does not ask you to enter card or banking passwords in this app. Transaction references and status are retained for reconciliation and receipts.",
     "retentionTitle": "Retention and security",
     "retentionBody": "We protect information using access controls and secure systems. Financial and KYC records may be retained for the period required by applicable law, even after an account-deletion request.",
     "rightsTitle": "Your choices and rights",
     "rightsBody": "You may review and correct available profile information, manage your communication preferences, or submit an account-deletion request. Some regulated records cannot be erased immediately.",
-    "contactTitle": "Contact us", "contactBody": "For privacy questions or requests, contact VSYK Chits Private Limited through the support details provided in the application."
-  },
-  "insights": {
-    "title": "Insights", "monthly": "MONTHLY INSIGHTS", "review": "Your financial review",
-    "reviewHelp": "A clear view of your chit activity.", "dividendAnalysis": "Dividend analysis",
-    "profitability": "Recent group performance", "latestDividend": "Latest dividend", "auctionTrends": "Auction trends",
-    "nextBidSuggested": "Review current auction details before bidding.", "marketHighs": "Recent activity",
-    "volumePeak": "Auction participation overview", "savingsMilestone": "Savings milestone",
-    "familyHomeTarget": "Progress toward your selected goal", "exampleGroup": "Example chit group",
-    "pendingVerification": "Pending verification", "inTwoDays": "In 2 days", "boostPotential": "Explore your options",
-    "boostHelp": "Compare available groups and choose one that fits your plan.", "exploreGroups": "Explore groups"
+    "contactTitle": "Contact us", "contactBody": "For privacy questions or requests, contact VSYK Chits Private Limited using the Contact support link on the sign-in screen or in your profile."
   },
   "prizeDetails": {
     "title": "Prize payout details", "auctionNumber": "Auction {{number}}", "totalPrize": "Total prize",
@@ -304,6 +301,14 @@
   },
   "errors": {
     "notAuthenticated": "Your session has expired. Please sign in again.", "loginRequired": "Login required",
-    "loginFirst": "Sign in to continue.", "invalidAmount": "Invalid amount"
+    "loginFirst": "Sign in to continue.", "invalidAmount": "Invalid amount",
+    "noConnection": "No internet connection. Check your network and try again.",
+    "serverSlow": "This is taking longer than usual. Please try again.",
+    "serverProblem": "Something went wrong on our side. Please try again in a few minutes.",
+    "loadFailed": "Could not load this page",
+    "loadFailedHelp": "Check your internet connection and try again.",
+    "actionFailed": "That did not go through. Please try again.",
+    "supportUnavailable": "Could not open support. Please contact your VSYK agent or branch office.",
+    "profileFailed": "Could not load your profile"
   }
 }

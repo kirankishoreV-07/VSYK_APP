@@ -178,11 +178,29 @@ function genericRequestResponse(res: Response) {
   });
 }
 
+function serviceUnavailable(res: Response) {
+  return res.status(503).json({ error: 'Login is temporarily unavailable. Please try again in a few minutes.' });
+}
+
+/**
+ * Google Play reviewers cannot receive our WhatsApp codes, and Play requires
+ * working access for them. When BOTH variables are set, this one demo number
+ * signs in with a fixed code and nothing is sent. It must belong to a demo
+ * customer with made-up data. Every other check (active membership, expiry,
+ * attempt limit) still applies. Unset both variables to switch it off.
+ */
+function reviewerCodeFor(phone10: string): string | null {
+  const phone = normalizePhoneToDb(process.env.REVIEW_LOGIN_PHONE || '');
+  const code = (process.env.REVIEW_LOGIN_CODE || '').trim();
+  return isValidIndianMobile(phone) && /^\d{6}$/.test(code) && phone === phone10 ? code : null;
+}
+
 function genericVerifyError(res: Response) {
   return res.status(400).json({ error: 'Invalid or expired OTP.' });
 }
 
-async function hasActiveMembership(supabase: SupabaseClient, customerId: string): Promise<boolean> {
+/** null = could not be checked (database problem), never "not a member". */
+async function hasActiveMembership(supabase: SupabaseClient, customerId: string): Promise<boolean | null> {
   const { data, error } = await supabase
     .from('chit_members')
     .select('id, bid_status, chit_groups(status)')
@@ -191,7 +209,7 @@ async function hasActiveMembership(supabase: SupabaseClient, customerId: string)
 
   if (error) {
     console.error('[OTP] Membership check failed:', error.message);
-    return false;
+    return null;
   }
 
   return (data || []).some((row: any) => row.chit_groups?.status === 'active');
@@ -232,6 +250,7 @@ async function findEligibleCustomer(phone: string): Promise<LookupResult> {
   }
 
   const active = await hasActiveMembership(supabase, customer.id);
+  if (active === null) return { status: 'temporary_error', customer: null };
   if (!active) return { status: 'inactive', customer: null };
 
   return { status: 'found', customer };
@@ -337,6 +356,8 @@ authRouter.post('/otp/request', async (req: Request, res: Response) => {
     }
 
     const lookup = await findEligibleCustomer(phone10);
+    // An outage must not look like "code sent": the customer would wait forever.
+    if (lookup.status === 'temporary_error') return serviceUnavailable(res);
     if (lookup.status !== 'found') {
       return genericRequestResponse(res);
     }
@@ -353,7 +374,8 @@ authRouter.post('/otp/request', async (req: Request, res: Response) => {
       return res.status(429).json({ error: 'Too many OTP requests. Please try again later.' });
     }
 
-    const otp = generateOtp();
+    const reviewerCode = reviewerCodeFor(phone10);
+    const otp = reviewerCode || generateOtp();
     const expiresAt = new Date(Date.now() + OTP_EXPIRY_MS).toISOString();
     const { data: otpRow, error: insertError } = await supabase
       .from('whatsapp_otp_requests')
@@ -372,7 +394,9 @@ authRouter.post('/otp/request', async (req: Request, res: Response) => {
       return res.status(500).json({ error: 'Could not request OTP right now.' });
     }
 
-    const sendResult = await sendOTP(phone10, otp);
+    const sendResult = reviewerCode
+      ? { success: true as const, messageId: undefined, statusCode: undefined, error: undefined }
+      : await sendOTP(phone10, otp);
     await supabase
       .from('whatsapp_otp_requests')
       .update({
@@ -403,6 +427,7 @@ authRouter.post('/otp/verify', async (req: Request, res: Response) => {
     }
 
     const lookup = await findEligibleCustomer(phone10);
+    if (lookup.status === 'temporary_error') return serviceUnavailable(res);
     if (lookup.status !== 'found') {
       return genericVerifyError(res);
     }

@@ -97,7 +97,9 @@ BEGIN
     JOIN pg_namespace n ON n.oid = p.pronamespace
     WHERE n.nspname = 'public'
       AND p.proname = 'apply_auction_settlement'
-      AND pg_get_function_identity_arguments(p.oid)
+      -- oidvectortypes() returns bare types. pg_get_function_identity_arguments()
+      -- includes parameter names, so it never matched and the rename was skipped.
+      AND oidvectortypes(p.proargtypes)
           = 'uuid, uuid, text, bigint, bigint, bigint, bigint, bigint, bigint'
   ) AND NOT EXISTS (
     SELECT 1 FROM pg_proc p

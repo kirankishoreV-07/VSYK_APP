@@ -6,6 +6,7 @@ import Svg, { Path } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../../lib/supabase';
+import { LoadErrorBanner } from '../../../components/admin/LoadErrorBanner';
 import DateTimePicker from '@react-native-community/datetimepicker';
 
 export default function AdminGroups() {
@@ -56,6 +57,7 @@ export default function AdminGroups() {
   // Live Data State
   const [groups, setGroups] = useState<any[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
   // Date Picker State
@@ -163,8 +165,10 @@ export default function AdminGroups() {
         .order('created_at', { ascending: false });
       if (error) throw error;
       if (data) setGroups(data);
+      setLoadFailed(false);
     } catch (err) {
       console.error('Error fetching groups:', err);
+      setLoadFailed(true);
     }
   };
 
@@ -234,7 +238,7 @@ export default function AdminGroups() {
           </View>
           <View style={{ alignItems: 'flex-end' }}>
             <Text style={styles.labelSmall}>Group ID</Text>
-            <Text style={styles.idText}>#{group.group_code || 'PENDING'}</Text>
+            <Text style={styles.idText}>{group.group_code ? `#${group.group_code}` : 'Not set'}</Text>
           </View>
         </View>
 
@@ -449,11 +453,6 @@ export default function AdminGroups() {
           <AppLogo size={36} />
           <Text style={styles.appBarTitle}>VSYK CHITS</Text>
         </View>
-        <View style={styles.iconButton} accessibilityElementsHidden>
-          <Svg width={24} height={24} viewBox="0 0 24 24" fill="#00789E">
-            <Path d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2zm-2 1H8v-6c0-2.48 1.51-4.5 4-4.5s4 2.02 4 4.5v6z" />
-          </Svg>
-        </View>
       </View>
 
       <ScrollView
@@ -462,6 +461,7 @@ export default function AdminGroups() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#005E7D" />}
       >
 
+        <LoadErrorBanner visible={loadFailed} onRetry={() => { void fetchGroups(); }} />
         <View style={styles.headerArea}>
           <Text style={styles.pageTitle}>Active Chit Groups</Text>
           <Text style={styles.pageSubtitle}>Manage and monitor your ongoing auction cycles.</Text>
@@ -488,7 +488,7 @@ export default function AdminGroups() {
               {accountedGroups.length > 0 && (
                 <View style={styles.listSectionBlock}>
                   <Text style={styles.listSectionTitle}>💳 Accounted Chits</Text>
-                  <Text style={styles.listSectionSubtitle}>Digital payments via Razorpay</Text>
+                  <Text style={styles.listSectionSubtitle}>Payments recorded in the app</Text>
                   {accountedGroups.map((group) => renderGroupCard(group, false))}
                 </View>
               )}
@@ -605,7 +605,7 @@ export default function AdminGroups() {
                 )}
                 <Text style={styles.helpText}>
                   {accountingType === 'accounted'
-                    ? 'Members pay online via Razorpay. Payments are tracked automatically.'
+                    ? 'Each payment is recorded against the member and tracked automatically.'
                     : 'Members pay cash in person. Staff manually records collections with denomination breakdown.'}
                 </Text>
               </View>

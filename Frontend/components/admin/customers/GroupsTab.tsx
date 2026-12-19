@@ -17,7 +17,7 @@ import {
     isMemberAuctionWinner,
     WINNER_HIGHLIGHT,
 } from '../../../lib/auctionWinner';
-import { getFullyCollectedMonths } from '../../../lib/chitPayments';
+import { getFullyCollectedMonths, participationShareOf, scaleCyclesToShare } from '../../../lib/chitPayments';
 
 interface GroupsTabProps {
     memberships: ChitMember[];
@@ -158,10 +158,11 @@ export function GroupsTab({
     const isUnaccountedGroup = selectedMembership?.chit_groups.accounting_type === 'unaccounted';
     const fullyCollectedMonths = useMemo(() => {
         if (!selectedMembership) return [];
+        const share = participationShareOf(selectedMembership);
         return getFullyCollectedMonths(
             groupCashCollections,
-            selectedMembership.chit_groups.monthly_installment,
-            groupAuctions,
+            Math.round(selectedMembership.chit_groups.monthly_installment * share),
+            scaleCyclesToShare(groupAuctions, share),
             editingCollection?.id,
         );
     }, [groupCashCollections, selectedMembership, groupAuctions, editingCollection?.id]);

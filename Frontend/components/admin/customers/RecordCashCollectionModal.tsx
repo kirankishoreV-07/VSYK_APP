@@ -13,6 +13,8 @@ import {
     getCashCycleDueAmount as getCycleDueAmount,
     getCyclePaymentStatus,
     getCycleRemainingDue,
+    participationShareOf,
+    scaleCyclesToShare,
     type AuctionCycleInfo,
 } from '../../../lib/chitPayments';
 import { isAuctionScheduledDisplay } from '../../../lib/auctionUtils';
@@ -143,7 +145,13 @@ export function RecordCashCollectionModal({
         }
     }, [visible, embedded]);
 
-    const auctionCycles = useMemo(() => dedupeAuctionCycles(auctions), [auctions]);
+    // Everything below works in this member's own amounts (half ticket = half due).
+    const share = participationShareOf(membership);
+    const memberInstallment = Math.round(group.monthly_installment * share);
+    const auctionCycles = useMemo(
+        () => scaleCyclesToShare(dedupeAuctionCycles(auctions), share),
+        [auctions, share],
+    );
     const effectiveExisting = existingCollection ?? inlineEditing;
 
     const collectionByMonth = useMemo(() => {
@@ -162,7 +170,7 @@ export function RecordCashCollectionModal({
         if (!visible || effectiveExisting) return;
         const nextAuction = auctionCycles.find((a) => {
             if (a.auction_number == null || isMonthFullyCollected(a.auction_number)) return false;
-            return getCycleDueAmount(a.auction_number, group.monthly_installment, auctionCycles) != null;
+            return getCycleDueAmount(a.auction_number, memberInstallment, auctionCycles) != null;
         });
         if (nextAuction?.auction_number != null) {
             setMonthNumber(String(nextAuction.auction_number));
@@ -172,8 +180,8 @@ export function RecordCashCollectionModal({
     const selectedMonthNum = parseInt(monthNumber) || 0;
     const expectedDuePaise = useMemo(() => {
         if (!selectedMonthNum) return null;
-        return getCycleDueAmount(selectedMonthNum, group.monthly_installment, auctionCycles);
-    }, [selectedMonthNum, group.monthly_installment, auctionCycles]);
+        return getCycleDueAmount(selectedMonthNum, memberInstallment, auctionCycles);
+    }, [selectedMonthNum, memberInstallment, auctionCycles]);
 
     // Default amount when month changes (new entries or partial top-up)
     useEffect(() => {
@@ -194,7 +202,7 @@ export function RecordCashCollectionModal({
         }
 
         const month = parseInt(monthNumber);
-        const duePaise = getCycleDueAmount(month, group.monthly_installment, auctionCycles);
+        const duePaise = getCycleDueAmount(month, memberInstallment, auctionCycles);
         if (duePaise == null) {
             setAmount('');
             return;
@@ -209,7 +217,7 @@ export function RecordCashCollectionModal({
         setDenom50('0');
         setDenom20('0');
         setDenom10('0');
-    }, [monthNumber, visible, effectiveExisting, group.monthly_installment, auctionCycles, collectionByMonth]);
+    }, [monthNumber, visible, effectiveExisting, memberInstallment, auctionCycles, collectionByMonth]);
 
     useEffect(() => {
         if (!visible) {
@@ -366,7 +374,7 @@ export function RecordCashCollectionModal({
                                 <View style={styles.groupInfoRow}>
                                     <Text style={styles.groupInfoText}>Ticket: {membership.ticket_number || 'N/A'}</Text>
                                     <Text style={styles.groupInfoText}>
-                                        Base EMI: {formatPaise(group.monthly_installment)}
+                                        Base EMI: {formatPaise(memberInstallment)}
                                     </Text>
                                 </View>
                                 {selectedMonthNum > 0 && expectedDuePaise != null && (
@@ -418,19 +426,19 @@ export function RecordCashCollectionModal({
                                 const auctionStatus = getAuctionStatusLabel(auction);
                                 const cycleDue = getCycleDueAmount(
                                     month,
-                                    group.monthly_installment,
+                                    memberInstallment,
                                     auctionCycles,
                                 );
                                 const paymentStatus = getCyclePaymentStatus(
                                     month,
-                                    group.monthly_installment,
+                                    memberInstallment,
                                     auctionCycles,
                                     paidAmount,
                                     true,
                                 );
                                 const collectionStatus = getCollectionStatusLabel(
                                     paymentStatus,
-                                    getCycleRemainingDue(month, group.monthly_installment, auctionCycles, paidAmount, true),
+                                    getCycleRemainingDue(month, memberInstallment, auctionCycles, paidAmount, true),
                                 );
                                 const isAwaitingAuction = cycleDue == null;
                                 const isDisabled = isCovered || isAwaitingAuction;

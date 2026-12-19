@@ -6,6 +6,7 @@ import Svg, { Path, Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../../../../lib/supabase';
+import { LoadErrorBanner } from '../../../../components/admin/LoadErrorBanner';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { apiPostAdmin } from '../../../../lib/api';
 import { AuctionSettlementModal } from '../../../../components/admin/customers/AuctionSettlementModal';
@@ -129,6 +130,7 @@ export default function AdminGroupDetail() {
   const [customers, setCustomers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const isGeneratingRef = React.useRef(false);
   // Only ever pre-generate auctions from a list we actually managed to read.
   // A failed/unauthenticated read returns [] and must never be mistaken for
@@ -244,6 +246,7 @@ export default function AdminGroupDetail() {
       if (data) setGroup(data);
     } catch (err) {
       console.error('Error fetching group:', err);
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -252,14 +255,17 @@ export default function AdminGroupDetail() {
   const fetchMembers = useCallback(async () => {
     if (!group?.id) return;
     try {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('chit_members')
         .select('*, customers(full_name, phone, customer_id)')
         .eq('chit_group_id', group.id)
         .order('ticket_number', { ascending: true });
+      if (error) throw error;
       setMembers(data || []);
+      setLoadFailed(false);
     } catch (err) {
       console.error('Error fetching members:', err);
+      setLoadFailed(true);
     }
   }, [group?.id]);
 
@@ -300,6 +306,7 @@ export default function AdminGroupDetail() {
       if (error) {
         auctionsLoadedRef.current = false;
         console.error('Error fetching auctions:', error);
+        setLoadFailed(true);
         return;
       }
       auctionsLoadedRef.current = true;
@@ -386,7 +393,9 @@ export default function AdminGroupDetail() {
         ensureAuctionsExist(group, auctions);
       }
     }
-  }, [group, auctions.length]);
+    // Depend on the list itself, not its length: a new group goes from "not
+    // loaded" to "loaded, empty", and both have length 0.
+  }, [group, auctions]);
 
   useEffect(() => {
     if (!group) return;
@@ -644,7 +653,7 @@ export default function AdminGroupDetail() {
           start_date: group.start_date,
           monthly_installment: group.monthly_installment,
           duration_months: group.no_of_installments || group.duration_months,
-        });
+        }, share);
       } catch (e) {
         console.warn('Post-add member schedule backfill non-fatal:', e);
       }
@@ -853,7 +862,7 @@ export default function AdminGroupDetail() {
         <AppLogo size={36} />
         <View style={styles.headerTitleBox}>
           <Text style={styles.appBarTitle} numberOfLines={1}>{group?.name || 'Group'}</Text>
-          <Text style={styles.appBarSubtitle}>{group?.group_code || id} • {group?.duration_months || 0} Months</Text>
+          <Text style={styles.appBarSubtitle}>{group?.group_code ? `${group.group_code} • ` : ''}{group?.duration_months || 0} Months</Text>
         </View>
         <View style={[styles.badge, { backgroundColor: group?.status === 'active' ? 'rgba(84,250,239,0.3)' : '#F1F5F9' }]}>
           <Text style={[styles.badgeText, { color: group?.status === 'active' ? '#00716b' : '#64748B' }]}>
@@ -867,6 +876,7 @@ export default function AdminGroupDetail() {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#005E7D" />}
       >
+        <LoadErrorBanner visible={loadFailed} onRetry={() => { void onRefresh(); }} />
         {/* Group Info Card */}
         <View style={styles.engineCard}>
           <View style={styles.glowBg} />
@@ -1735,8 +1745,8 @@ const styles = StyleSheet.create({
   engineStatsRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 24, zIndex: 1 },
   engineStatCol: { flex: 1 },
   engineStatLabel: { fontFamily: 'Inter_600SemiBold', fontSize: 10, color: '#64748B', marginBottom: 4 },
-  engineStatVal: { fontFamily: 'SpaceGrotesk_700Bold', fontSize: 18, color: '#F8FAFC' },
-  engineDivider: { width: 1, backgroundColor: 'rgba(255,255,255,0.1)', marginHorizontal: 16 },
+  engineStatVal: { fontFamily: 'SpaceGrotesk_700Bold', fontSize: 15, color: '#F8FAFC' },
+  engineDivider: { width: 1, backgroundColor: 'rgba(255,255,255,0.1)', marginHorizontal: 10 },
   executeBtn: { backgroundColor: '#00D1C1', paddingHorizontal: 16, paddingVertical: 16, borderRadius: 12, flex: 1, alignItems: 'center' },
   executeBtnText: { fontFamily: 'Inter_700Bold', fontSize: 14, color: '#0F172A', letterSpacing: 0.5 },
   enrollmentBlock: { marginBottom: 24, gap: 12 },

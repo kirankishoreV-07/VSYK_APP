@@ -18,6 +18,7 @@ import {
   formatDate,
 } from './service';
 import { normalizePhoneToDb } from './phoneUtils';
+import { onlinePaymentsEnabled } from '../config/features';
 
 // ── Main Entry Point ──────────────────────────────────────────
 
@@ -157,7 +158,7 @@ function buildMainMenu(firstName: string): string {
     `1️⃣ My Chit Details\n` +
     `2️⃣ Payment Due\n` +
     `3️⃣ Payment History\n` +
-    `4️⃣ Download Receipt\n` +
+    `4️⃣ Payment Records\n` +
     `5️⃣ Contact Support\n\n` +
     `Reply with a number (1-5)`
   );
@@ -166,7 +167,7 @@ function buildMainMenu(firstName: string): string {
 function buildUnrecognizedMessage(firstName: string): string {
   return (
     `Sorry ${firstName}, I didn't understand that.\n\n` +
-    `Please reply with a number (1-6) to select an option, ` +
+    `Please reply with a number (1-5) to select an option, ` +
     `or say "Hi" to see the main menu.`
   );
 }
@@ -233,7 +234,10 @@ async function handlePaymentDue(customer: VsykCustomer): Promise<string> {
 
     response +=
       `*Total Outstanding: ${formatRupees(totalDue)}*\n\n` +
-      `To pay, open the *VSYK Chits app*. Reply "Hi" for menu.`;
+      (onlinePaymentsEnabled()
+        ? `To pay, open the *VSYK Chits app*. `
+        : `Please pay through VSYK staff. `) +
+      `Reply "Hi" for menu.`;
 
     return response;
   } catch (err: any) {
@@ -249,39 +253,46 @@ function handlePaymentHistory(): string {
     `📜 *Payment History*\n\n` +
     `To view your full payment history:\n\n` +
     `📱 Open the *VSYK Chits app*\n` +
-    `→ Go to the *Chits* tab\n` +
-    `→ Select your group\n` +
-    `→ View payment details\n\n` +
+    `→ Go to the *History* tab\n` +
+    `→ Select your group to see every month\n\n` +
     `Reply "Hi" for menu.`
   );
 }
 
-// ── Option 4: Receipt (navigate to app) ───────────────────────
+// ── Option 4: Payment records (navigate to app) ───────────────
+// The app exports a month-by-month payment statement. It does not issue
+// individual receipts, so the bot must not promise one.
 
 function handleReceipt(): string {
   return (
-    `🧾 *Download Receipt*\n\n` +
-    `To view and download your payment receipts:\n\n` +
+    `🧾 *Payment Records*\n\n` +
+    `To save a statement of your payments:\n\n` +
     `📱 Open the *VSYK Chits app*\n` +
-    `→ Go to the *Chits* tab\n` +
+    `→ Go to the *History* tab\n` +
     `→ Select your group\n` +
-    `→ View payment details\n\n` +
-    `For older receipts or specific documents, please contact VSYK support.\n\n` +
+    `→ Tap *Export payment history*\n\n` +
+    `For an official receipt, please contact VSYK support.\n\n` +
     `Reply "Hi" for menu.`
   );
 }
 
 // ── Option 5: Support ─────────────────────────────────────────
+// This number is answered by the bot, so never tell customers to type their
+// question here: nobody would see it. SUPPORT_PHONE / SUPPORT_EMAIL are the
+// same values used on the public support pages.
 
 function handleSupport(firstName: string): string {
+  const phone = (process.env.SUPPORT_PHONE || '').trim();
+  const email = (process.env.SUPPORT_EMAIL || '').trim();
+  const contact =
+    (phone ? `📞 Call: ${phone}\n` : '') +
+    (email ? `✉️ Email: ${email}\n` : '');
   return (
     `📞 *Contact Support*\n\n` +
     `Hello ${firstName}, we're here to help!\n\n` +
     `🏢 *VSYK Chits Pvt Ltd*\n\n` +
-    `For account queries, payment issues, or general help:\n` +
-    `• Reply to this chat with your question\n` +
-    `• Our team will respond during business hours\n\n` +
-    `⏰ Business Hours: Mon-Sat, 9:00 AM - 6:00 PM\n\n` +
+    (contact || `Please contact your VSYK agent or visit our office for account and payment queries.\n`) +
+    `\n⏰ Business Hours: Mon-Sat, 9:00 AM - 6:00 PM\n\n` +
     `Reply "Hi" for menu.`
   );
 }

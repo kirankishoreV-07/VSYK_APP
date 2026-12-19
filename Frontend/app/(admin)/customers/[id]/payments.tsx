@@ -7,6 +7,7 @@ import { Colors } from '../../../../lib/constants';
 import { useCustomerDetailData } from '../../../../lib/hooks/admin/useCustomerDetailData';
 import { PaymentsTab } from '../../../../components/admin/customers/PaymentsTab';
 import { Text } from 'react-native';
+import { computeCustomerUpcomingDues } from '../../../../lib/memberGroupHistory';
 import { useAdminParentBack } from '../../../../lib/hooks/admin/useAdminParentBack';
 import { DataRefreshButton } from '../../../../components/DataRefreshButton';
 
@@ -52,7 +53,8 @@ export default function PaymentsScreen() {
         );
     }
 
-    const { customer, memberships, schedules, transactions } = data;
+    const { customer, memberships, schedules, transactions, auctions, cashCollections } = data;
+    const dues = computeCustomerUpcomingDues({ memberships, schedules, cashCollections, transactions, auctions });
 
     return (
         <SafeAreaView style={styles.container}>
@@ -73,7 +75,7 @@ export default function PaymentsScreen() {
             <PaymentsTab
                 memberships={memberships}
                 transactions={transactions}
-                schedules={schedules}
+                dues={dues}
             />
         </SafeAreaView>
     );

@@ -21,6 +21,18 @@ function tamilFontFor(style: NativeTextProps['style']): string {
   return 'HindMadurai_400Regular';
 }
 
+/**
+ * Tamil words are much longer than their English equivalents, so headings are
+ * set a little smaller to keep words whole on narrow phones.
+ */
+function tamilSizeFor(style: NativeTextProps['style']) {
+  const flattened = StyleSheet.flatten(style);
+  const size = flattened?.fontSize;
+  if (!size || size < 18) return null;
+  const fontSize = Math.round(size * 0.82);
+  return { fontSize, lineHeight: Math.round(fontSize * 1.4) };
+}
+
 /** Customer-facing text that uses the bundled Tamil typeface when Tamil is active. */
 export function LocalizedText({ style, ...props }: NativeTextProps) {
   const { i18n } = useTranslation();
@@ -29,7 +41,7 @@ export function LocalizedText({ style, ...props }: NativeTextProps) {
   return (
     <NativeText
       {...props}
-      style={isTamil ? [style, { fontFamily: tamilFontFor(style) }] : style}
+      style={isTamil ? [style, { fontFamily: tamilFontFor(style) }, tamilSizeFor(style)] : style}
     />
   );
 }

@@ -5,6 +5,7 @@ import { AppLogo } from '../../components/AppLogo';
 import Svg, { Path } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { supabase } from '../../lib/supabase';
+import { fetchAllRows } from '../../lib/fetchAllRows';
 import { useRouter } from 'expo-router';
 import { formatPaise } from '../../lib/hooks/useDashboard';
 import {
@@ -20,6 +21,7 @@ import {
 } from '../../lib/dashboardAnalytics';
 import { filterScheduledUpcomingForTab } from '../../lib/auctionUtils';
 import { CollectionPieChart } from '../../components/admin/dashboard/CollectionPieChart';
+import { LoadErrorBanner } from '../../components/admin/LoadErrorBanner';
 
 export default function AdminDashboard() {
   const router = useRouter();
@@ -35,6 +37,7 @@ export default function AdminDashboard() {
   const [selectedPieIndex, setSelectedPieIndex] = useState<number | null>(null);
   const [pieData, setPieData] = useState<CollectionPieData>(EMPTY_COLLECTION_PIE_DATA);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const fetchDashboardData = async () => {
@@ -48,35 +51,27 @@ export default function AdminDashboard() {
       const { count: memberCount, error: customersError } = await supabase.from('customers').select('*', { count: 'exact', head: true });
       if (customersError) throw customersError;
 
-      const { data: deposits, error: depositsError } = await supabase
-        .from('chit_member_transactions')
-        .select('amount, transaction_date, payment_type, status')
-        .eq('status', 'completed');
-      if (depositsError) throw depositsError;
-
-      const { data: cashCollections, error: cashCollectionsError } = await supabase
-        .from('cash_collections')
-        .select('amount, recorded_at');
-      if (cashCollectionsError) throw cashCollectionsError;
+      const [deposits, cashCollections, auctionRows] = await Promise.all([
+        fetchAllRows(() => supabase
+          .from('chit_member_transactions')
+          .select('id, amount, transaction_date, payment_type, status')
+          .eq('status', 'completed')
+          .order('id')),
+        fetchAllRows(() => supabase.from('cash_collections').select('id, amount, recorded_at').order('id')),
+        fetchAllRows(() => supabase
+          .from('auctions')
+          .select('id, chit_group_id, auction_number, status, min_bid, max_bid, scheduled_at, closes_at')
+          .order('id')),
+      ]);
 
       const collection = sumCollectionAmounts(deposits || [], cashCollections || []);
 
-      const { data: auctionRows, error: auctionsError } = await supabase
-        .from('auctions')
-        .select('id, chit_group_id, auction_number, status, min_bid, max_bid, scheduled_at, closes_at');
-      if (auctionsError) throw auctionsError;
       const auctionCount = filterScheduledUpcomingForTab(auctionRows || []).length
         + (auctionRows || []).filter((a) => a.status === 'live').length;
 
-      // Dividends (payment_type=dividend and status=completed)
-      const { data: dividendTx, error: dividendsError } = await supabase
-        .from('chit_member_transactions')
-        .select('amount')
-        .eq('payment_type', 'dividend')
-        .eq('status', 'completed');
-      if (dividendsError) throw dividendsError;
-        
-      const dividends = dividendTx ? dividendTx.reduce((acc, d) => acc + Number(d.amount || 0), 0) : 0;
+      const dividends = deposits
+        .filter((d) => d.payment_type === 'dividend')
+        .reduce((acc, d) => acc + Number(d.amount || 0), 0);
 
       setMetrics({
         totalAUM: aum,
@@ -86,7 +81,7 @@ export default function AdminDashboard() {
         dividends: dividends,
       });
 
-      const [{ data: rawActivity }, { data: rawCashActivity }] = await Promise.all([
+      const [{ data: rawActivity, error: activityError }, { data: rawCashActivity, error: cashActivityError }] = await Promise.all([
         supabase
           .from('chit_member_transactions')
           .select(`
@@ -112,6 +107,8 @@ export default function AdminDashboard() {
           .limit(30),
       ]);
 
+      if (activityError || cashActivityError) throw activityError || cashActivityError;
+
       const mergedActivity = mergeDashboardActivity(rawActivity || [], rawCashActivity || []);
       setRecentActivity(mergedActivity.slice(0, 20));
 
@@ -125,11 +122,10 @@ export default function AdminDashboard() {
 
       setPieData(buildCollectionPieData(installmentTx, cashForChart));
       setSelectedPieIndex(null);
-
+      setLoadFailed(false);
     } catch (error) {
       console.error('Error fetching dashboard data:', error);
-      setPieData(EMPTY_COLLECTION_PIE_DATA);
-      setSelectedPieIndex(null);
+      setLoadFailed(true);
     }
   };
 
@@ -179,11 +175,6 @@ export default function AdminDashboard() {
           <AppLogo size={36} />
           <Text style={styles.appBarTitle}>VSYK CHITS</Text>
         </View>
-        <View style={styles.iconButton} accessibilityElementsHidden>
-          <Svg width={24} height={24} viewBox="0 0 24 24" fill="#64748B">
-            <Path d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2zm-2 1H8v-6c0-2.48 1.51-4.5 4-4.5s4 2.02 4 4.5v6z" />
-          </Svg>
-        </View>
       </View>
 
       <ScrollView
@@ -191,6 +182,7 @@ export default function AdminDashboard() {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#005E7D" />}
       >
+        <LoadErrorBanner visible={loadFailed} onRetry={() => { void onRefresh(); }} />
         {/* Quick Actions */}
         <View style={styles.quickActions}>
           <TouchableOpacity
@@ -241,7 +233,7 @@ export default function AdminDashboard() {
               <Svg width={14} height={14} viewBox="0 0 24 24" fill="#006A65">
                 <Path d="M16 6l2.29 2.29-4.88 4.88-4-4L2 16.59 3.41 18l6-6 4 4 6.3-6.29L22 12V6z" />
               </Svg>
-              <Text style={styles.trendText}>Live from DB</Text>
+              <Text style={styles.trendText}>All chit groups</Text>
             </View>
           </View>
 

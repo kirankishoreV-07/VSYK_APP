@@ -1,15 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
-import type { ChitMember, Transaction, PaymentSchedule } from './types';
-import { formatPaise, formatDateIST, isOverdue } from './utils';
+import type { UpcomingDueItem } from '../../../lib/memberGroupHistory';
+import type { ChitMember, Transaction } from './types';
+import { formatPaise, formatDateIST } from './utils';
 
 interface PaymentsTabProps {
+    dues: UpcomingDueItem[];
     memberships: ChitMember[];
     transactions: Transaction[];
-    schedules: PaymentSchedule[];
 }
 
-export function PaymentsTab({ memberships, transactions, schedules = [] }: PaymentsTabProps) {
+export function PaymentsTab({ dues, memberships, transactions }: PaymentsTabProps) {
     const [filterGroup, setFilterGroup] = useState<string>('all');
     const [filterStatus, setFilterStatus] = useState<string>('all');
 
@@ -28,19 +29,10 @@ export function PaymentsTab({ memberships, transactions, schedules = [] }: Payme
             })
             .reduce((sum, t) => sum + t.amount, 0);
 
-        const pendingNow = (schedules || [])
-            .filter(s => !s.paid)
-            .reduce((sum, s) => {
-                const paid = transactions
-                    .filter(tx => tx.chit_member_id === s.chit_member_id && tx.status === 'completed')
-                    .reduce((tSum, tx) => tSum + tx.amount, 0);
-                return sum + Math.max(0, s.amount - paid);
-            }, 0);
-
-        const overdueCount = (schedules || []).filter(s => {
-            if (s.paid) return false;
-            return isOverdue(s.due_date, false);
-        }).length;
+        // Same ledger as the customer overview: only settled months count, and
+        // cash groups are read from their cash records.
+        const pendingNow = dues.reduce((sum, due) => sum + due.amountDue, 0);
+        const overdueCount = dues.filter((due) => due.status === 'overdue').length;
 
         const failedLast30Days = transactions.filter(t => {
             const txDate = new Date(t.transaction_date);
@@ -48,7 +40,7 @@ export function PaymentsTab({ memberships, transactions, schedules = [] }: Payme
         }).length;
 
         return { paidThisYear, pendingNow, overdueCount, failedLast30Days };
-    }, [transactions, schedules]);
+    }, [transactions, dues]);
 
     // Get recent transactions (last 90 days)
     const recentTransactions = useMemo(() => {

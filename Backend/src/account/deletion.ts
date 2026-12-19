@@ -13,6 +13,7 @@
 import { Router, Request, Response } from 'express';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { requireAdminAuth } from '../middleware/adminAuth';
+import { getAuthedCustomerId } from '../middleware/memberAuth';
 
 let _admin: SupabaseClient | null = null;
 function getAdmin(): SupabaseClient | null {
@@ -22,17 +23,6 @@ function getAdmin(): SupabaseClient | null {
   if (!url || !key) return null;
   _admin = createClient(url, key);
   return _admin;
-}
-
-async function getAuthedCustomerId(req: Request): Promise<string | null> {
-  const admin = getAdmin();
-  if (!admin) return null;
-  const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
-  if (!token) return null;
-  const { data, error } = await admin.auth.getUser(token);
-  if (error || !data.user) return null;
-  return (data.user.user_metadata as any)?.customer_id || null;
 }
 
 export const accountRouter = Router();
@@ -48,7 +38,7 @@ accountRouter.post('/foreclosure-request', async (req: Request, res: Response) =
     const admin = getAdmin();
     if (!admin) return res.status(500).json({ error: 'Request service is not configured.' });
 
-    const customerId = await getAuthedCustomerId(req);
+    const customerId = await getAuthedCustomerId(admin, req);
     if (!customerId) return res.status(401).json({ error: 'Authentication required.' });
 
     const chitMemberId = String(req.body?.chitMemberId || '').trim();
@@ -125,7 +115,7 @@ accountRouter.post('/delete-request', async (req: Request, res: Response) => {
     const admin = getAdmin();
     if (!admin) return res.status(500).json({ error: 'Not configured.' });
 
-    const customerId = await getAuthedCustomerId(req);
+    const customerId = await getAuthedCustomerId(admin, req);
     if (!customerId) return res.status(401).json({ error: 'Authentication required.' });
 
     const { data: existing } = await admin
@@ -149,7 +139,8 @@ accountRouter.post('/delete-request', async (req: Request, res: Response) => {
 
     return res.json({ ok: true, alreadyRequested: false });
   } catch (err: any) {
-    return res.status(500).json({ error: err?.message || 'Failed to submit deletion request.' });
+    console.error('[Deletion] Request failed:', err?.message || err);
+    return res.status(500).json({ error: 'Failed to submit deletion request.' });
   }
 });
 
@@ -175,6 +166,22 @@ accountRouter.post('/process-deletion', requireAdminAuth, async (req: Request, r
       return res.status(409).json({ error: 'This account has already been deleted.' });
     }
 
+    // Revoke login first. If this fails nothing has been changed yet, so the
+    // admin can simply retry instead of leaving an "erased" account that can
+    // still be signed in to. An auth user that is already gone is fine.
+    const authUserId = (customer as any).auth_user_id;
+    if (authUserId) {
+      const { error: authErr } = await admin.auth.admin.deleteUser(authUserId);
+      if (authErr && (authErr as any).status !== 404) {
+        console.error('[Deletion] Auth user removal failed:', authErr.message);
+        return res.status(500).json({ error: 'Could not remove the login for this account. Nothing was deleted. Please retry.' });
+      }
+    }
+
+    // Stop push notifications reaching the former customer's phone.
+    const { error: tokenErr } = await admin.from('member_device_tokens').delete().eq('customer_id', customerId);
+    if (tokenErr) console.error('[Deletion] Device token removal failed:', tokenErr.message);
+
     const placeholderPhone = `deleted-${customerId}`;
     const { error: anonErr } = await admin
       .from('customers')
@@ -182,6 +189,9 @@ accountRouter.post('/process-deletion', requireAdminAuth, async (req: Request, r
         full_name: 'Deleted User',
         phone: placeholderPhone,
         email: null,
+        age: null,
+        gender: null,
+        gstin_number: null,
         address_line1: null,
         address_line2: null,
         city: null,
@@ -195,17 +205,14 @@ accountRouter.post('/process-deletion', requireAdminAuth, async (req: Request, r
         deletion_processed_at: new Date().toISOString(),
       })
       .eq('id', customerId);
-    if (anonErr) return res.status(500).json({ error: `Failed to anonymize account: ${anonErr.message}` });
-
-    // Revoke login ability entirely — deleting the auth user means no
-    // OTP-issued session can ever be restored for this identity again.
-    const authUserId = (customer as any).auth_user_id;
-    if (authUserId) {
-      await admin.auth.admin.deleteUser(authUserId).catch(() => {});
+    if (anonErr) {
+      console.error('[Deletion] Anonymize failed:', anonErr.message);
+      return res.status(500).json({ error: 'The login was removed but personal details could not be erased. Please retry.' });
     }
 
     return res.json({ ok: true });
   } catch (err: any) {
-    return res.status(500).json({ error: err?.message || 'Failed to process deletion.' });
+    console.error('[Deletion] Processing failed:', err?.message || err);
+    return res.status(500).json({ error: 'Failed to process deletion.' });
   }
 });

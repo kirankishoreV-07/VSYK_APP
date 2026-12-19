@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Alert } from 'react-native';
+import i18n from '../i18n';
 import { supabase } from '../supabase';
 
 /**
@@ -18,8 +19,9 @@ export function useToggleReminder() {
       auctionId: string;
       hasReminder: boolean;
     }) => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error('Not authenticated');
+      const { data: { session } } = await supabase.auth.getSession();
+      const user = session?.user;
+      if (!user) throw new Error(i18n.t('errors.notAuthenticated'));
 
       if (hasReminder) {
         // Cancel reminder
@@ -34,7 +36,8 @@ export function useToggleReminder() {
         const { error } = await supabase
           .from('auction_reminders')
           .insert({ auction_id: auctionId, user_id: user.id });
-        if (error) throw new Error(error.message);
+        // 23505: already set, e.g. by a double tap. That is what was asked for.
+        if (error && error.code !== '23505') throw new Error(error.message);
       }
     },
     onSuccess: () => {
@@ -42,7 +45,8 @@ export function useToggleReminder() {
       queryClient.invalidateQueries({ queryKey: ['upcoming-auctions'] });
     },
     onError: (error: Error) => {
-      Alert.alert('Error', error.message);
+      console.warn('Reminder change failed:', error.message);
+      Alert.alert(i18n.t('common.error'), i18n.t('errors.actionFailed'));
     },
   });
 }

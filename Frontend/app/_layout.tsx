@@ -29,11 +29,12 @@ import {
   HindMadurai_600SemiBold,
   HindMadurai_700Bold,
 } from '@expo-google-fonts/hind-madurai';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { View, ActivityIndicator } from 'react-native';
+import { View, ActivityIndicator, AppState, Platform } from 'react-native';
 import { Colors } from '../lib/constants';
 import { initializeAppLanguage } from '../lib/i18n';
+import { isConnectionProblem } from '../lib/supabase';
 import { installWebAlertAdapter } from '../lib/webAlertAdapter';
 
 installWebAlertAdapter();
@@ -42,7 +43,9 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 1000 * 60 * 5, // 5 minutes
-      retry: 2,
+      // supabase-js already retries dropped connections for several seconds;
+      // retrying on top of that leaves people watching a spinner.
+      retry: (failures, error) => failures < 1 && !isConnectionProblem(error),
     },
   },
 });
@@ -78,7 +81,7 @@ function NotificationRouter() {
 
 export default function RootLayout() {
   const [languageReady, setLanguageReady] = useState(false);
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     SpaceGrotesk_300Light,
     SpaceGrotesk_400Regular,
     SpaceGrotesk_500Medium,
@@ -105,7 +108,18 @@ export default function RootLayout() {
     return () => { mounted = false; };
   }, []);
 
-  if (!fontsLoaded || !languageReady) {
+  // Balances can change while the app is in the background, so refresh stale
+  // data when the customer comes back to it.
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const subscription = AppState.addEventListener('change', (state) => {
+      focusManager.setFocused(state === 'active');
+    });
+    return () => subscription.remove();
+  }, []);
+
+  // A font that fails to load must not leave the app on a blank screen.
+  if ((!fontsLoaded && !fontError) || !languageReady) {
     return (
       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: Colors.primary }}>
         <ActivityIndicator size="large" color={Colors.secondary} />
@@ -117,7 +131,7 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <QueryClientProvider client={queryClient}>
         <MemberSessionProvider>
-          <StatusBar style="light" />
+          <StatusBar style="dark" />
           <NotificationRouter />
           <Stack screenOptions={{ headerShown: false, headerBackButtonMenuEnabled: false }}>
             <Stack.Screen name="index" options={{ headerShown: false }} />

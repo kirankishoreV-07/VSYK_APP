@@ -4,9 +4,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path, Circle, Line, Defs, LinearGradient, Stop, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { supabase } from '../../lib/supabase';
+import { fetchAllRows } from '../../lib/fetchAllRows';
 import { useRouter } from 'expo-router';
 import { formatPaise } from '../../lib/hooks/useDashboard';
 import { buildCsvDocument, paiseToCsvAmount, shareCsvFile } from '../../lib/csvExport';
+import { LoadErrorBanner } from '../../components/admin/LoadErrorBanner';
 import { useAdminParentBack } from '../../lib/hooks/admin/useAdminParentBack';
 
 // Enable LayoutAnimation for Android
@@ -45,6 +47,7 @@ export default function AdminReports() {
   const router = useRouter();
   const handleBack = useAdminParentBack('/(admin)/settings');
   const [refreshing, setRefreshing] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   
   const [summary, setSummary] = useState<GlobalSummary>({ totalCollections: 0, totalDividends: 0, activeGroups: 0 });
@@ -65,9 +68,9 @@ export default function AdminReports() {
 
   const fetchAnalytics = async () => {
     try {
-      const [groupsResult, transactionsResult, cashResult] = await Promise.all([
-        supabase.from('chit_groups').select('*, chit_members(id, participation_share)'),
-        supabase
+      const [groups, transactions, cashCollections] = await Promise.all([
+        fetchAllRows(() => supabase.from('chit_groups').select('*, chit_members(id, participation_share)').order('id')),
+        fetchAllRows(() => supabase
           .from('chit_member_transactions')
           .select(`
             id, amount, payment_type, transaction_date, status,
@@ -77,8 +80,9 @@ export default function AdminReports() {
             )
           `)
           .eq('status', 'completed')
-          .order('transaction_date', { ascending: true }),
-        supabase
+          .order('transaction_date', { ascending: true })
+          .order('id')),
+        fetchAllRows(() => supabase
           .from('cash_collections')
           .select(`
             id, amount, recorded_at,
@@ -87,15 +91,9 @@ export default function AdminReports() {
               customers (id, full_name)
             )
           `)
-          .order('recorded_at', { ascending: true }),
+          .order('recorded_at', { ascending: true })
+          .order('id')),
       ]);
-
-      if (groupsResult.error) throw groupsResult.error;
-      if (transactionsResult.error) throw transactionsResult.error;
-      if (cashResult.error) throw cashResult.error;
-      const groups = groupsResult.data || [];
-      const transactions = transactionsResult.data || [];
-      const cashCollections = cashResult.data || [];
 
       let globalCollections = 0;
       let globalDividends = 0;
@@ -257,9 +255,11 @@ export default function AdminReports() {
         pathLine,
         lastPoint: points[points.length - 1]
       });
+      setLoadFailed(false);
 
     } catch (error) {
       console.error('Error fetching analytics:', error);
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -345,7 +345,7 @@ export default function AdminReports() {
         <View style={styles.appBarLeft}>
           <TouchableOpacity
             onPress={handleBack}
-            style={{ marginRight: 12 }}
+            style={{ width: 44, height: 44, marginLeft: -10, alignItems: 'center', justifyContent: 'center' }}
             accessibilityRole="button"
             accessibilityLabel="Back to settings"
           >
@@ -355,7 +355,7 @@ export default function AdminReports() {
           </TouchableOpacity>
           <Text style={styles.appBarTitle}>Reports & Analytics</Text>
         </View>
-        <TouchableOpacity style={styles.exportBtn} onPress={handleExport} accessibilityRole="button" accessibilityLabel="Export collections report">
+        <TouchableOpacity style={styles.exportBtn} hitSlop={10} onPress={handleExport} accessibilityRole="button" accessibilityLabel="Export collections report">
           <Svg width={16} height={16} viewBox="0 0 24 24" fill="#005E7D">
             <Path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
           </Svg>
@@ -368,6 +368,7 @@ export default function AdminReports() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#01789E" />}
         showsVerticalScrollIndicator={false}
       >
+        <LoadErrorBanner visible={loadFailed} onRetry={() => { void fetchAnalytics(); }} />
         {/* Executive Summary */}
         <Text style={styles.sectionTitle}>Executive Summary</Text>
         <View style={styles.summaryGrid}>

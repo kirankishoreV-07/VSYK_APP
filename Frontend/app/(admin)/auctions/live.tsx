@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppLogo } from '../../../components/AppLogo';
 import Svg, { Path, Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
-import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { usePreventRemove } from '@react-navigation/native';
 import { supabase } from '../../../lib/supabase';
 import { apiPostAdmin } from '../../../lib/api';
@@ -469,7 +469,9 @@ export default function AdminLiveAuction() {
   // the same live-auction safety check. A direct/deep link therefore cannot
   // bypass the warning or fall back to login.
   backAttemptRef.current = handleSafeBack;
-  useEffect(() => {
+  // Tied to focus: this screen stays mounted behind the other tabs.
+  useFocusEffect(useCallback(() => {
+    setAllowNavigation(false);
     if (Platform.OS === 'web') return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       backAttemptRef.current();
@@ -478,7 +480,7 @@ export default function AdminLiveAuction() {
     return () => {
       subscription.remove();
     };
-  }, []);
+  }, []));
 
   if (loading) {
     return (

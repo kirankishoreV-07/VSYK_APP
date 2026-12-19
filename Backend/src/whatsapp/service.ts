@@ -198,7 +198,7 @@ export async function updateWhatsAppConsentByPhone(
  */
 export async function getCustomerChits(customerId: string): Promise<CustomerChitMembership[]> {
   const supabase = getSupabase();
-  if (!supabase) return [];
+  if (!supabase) throw new Error('Supabase is not configured.');
 
   const { data, error } = await supabase
     .from('chit_members')
@@ -217,8 +217,7 @@ export async function getCustomerChits(customerId: string): Promise<CustomerChit
     .eq('customer_id', customerId);
 
   if (error) {
-    console.error('[WhatsApp Service] Chit query error:', error.message);
-    return [];
+    throw new Error(`Chit query failed: ${error.message}`);
   }
 
   return (data || []).map((row: any) => ({
@@ -303,13 +302,15 @@ export async function getPendingInstallments(customerId: string): Promise<Pendin
  */
 export async function getOutstandingDues(customerId: string): Promise<PendingInstallment[]> {
   const supabase = getSupabase();
-  if (!supabase) return [];
+  // Failures throw so the chatbot says "try again" instead of "you have no dues".
+  if (!supabase) throw new Error('Supabase is not configured.');
 
   const { data: members, error: memErr } = await supabase
     .from('chit_members')
     .select('id, chit_group_id')
     .eq('customer_id', customerId);
-  if (memErr || !members || members.length === 0) return [];
+  if (memErr) throw new Error(`Membership query failed: ${memErr.message}`);
+  if (!members || members.length === 0) return [];
 
   const memberIds = members.map((m: any) => m.id);
   const groupIds = Array.from(new Set(members.map((m: any) => m.chit_group_id)));
@@ -322,8 +323,7 @@ export async function getOutstandingDues(customerId: string): Promise<PendingIns
     .in('chit_group_id', groupIds)
     .eq('status', 'completed');
   if (aucErr) {
-    console.error('[WhatsApp Service] Outstanding dues auction lookup error:', aucErr.message);
-    return [];
+    throw new Error(`Auction query failed: ${aucErr.message}`);
   }
   const completed = new Set(
     (aucs || []).map((a: any) => `${a.chit_group_id}:${a.auction_number}`),
@@ -341,8 +341,7 @@ export async function getOutstandingDues(customerId: string): Promise<PendingIns
     .gt('amount', 0)
     .order('due_date', { ascending: true });
   if (schErr) {
-    console.error('[WhatsApp Service] Outstanding dues schedule error:', schErr.message);
-    return [];
+    throw new Error(`Schedule query failed: ${schErr.message}`);
   }
 
   return (schedules || [])

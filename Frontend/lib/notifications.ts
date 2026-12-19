@@ -49,11 +49,16 @@ export async function ensureAndroidNotificationChannel() {
   });
 }
 
+let registeredToken: string | null = null;
+
 export async function registerForPushNotificationsAsync(customerId: string) {
     if (!Device.isDevice) return;
 
     const Notifications = await configureNotificationHandler();
     if (!Notifications) return;
+
+    // Android 13+ only shows the permission prompt once a channel exists.
+    await ensureAndroidNotificationChannel();
 
     const { status: existingStatus } = await Notifications.getPermissionsAsync();
     let finalStatus = existingStatus;
@@ -65,18 +70,32 @@ export async function registerForPushNotificationsAsync(customerId: string) {
 
     if (finalStatus !== 'granted') return;
 
-    await ensureAndroidNotificationChannel();
-
     const tokenResponse = await Notifications.getDevicePushTokenAsync();
     const token = tokenResponse?.data;
     if (!token) return;
 
-    await supabase.from('member_device_tokens').upsert({
+    const { error } = await supabase.from('member_device_tokens').upsert({
         customer_id: customerId,
         fcm_token: token,
         platform: Platform.OS,
         updated_at: new Date().toISOString(),
-    });
+    }, { onConflict: 'customer_id,fcm_token' });
+    if (error) throw error;
+    registeredToken = token;
+}
+
+/**
+ * Stop this phone receiving a customer's alerts. Must run before sign-out,
+ * while the session can still delete the row; otherwise the next person to
+ * use the phone keeps getting the previous customer's payment messages.
+ */
+export async function unregisterPushNotificationsAsync(customerId: string) {
+    if (!registeredToken) return;
+    const { error } = await supabase.from('member_device_tokens').delete()
+        .eq('customer_id', customerId)
+        .eq('fcm_token', registeredToken);
+    if (error) throw error;
+    registeredToken = null;
 }
 
 /**
@@ -103,6 +122,7 @@ export function routeForNotificationData(data: any): string | null {
         case 'auction_live':
         case 'auction_completed':
         case 'auction_winner':
+        case 'winner_declared':
         case 'auction_closed':
         case 'auction_scheduled':
             return '/(tabs)/member-auctions';

@@ -126,10 +126,10 @@ export function DiagnosticsTab({ transactions, schedules, memberships }: Diagnos
     return (
         <ScrollView style={styles.container} contentContainerStyle={styles.content}>
             {/* Razorpay Orders */}
-            <Text style={styles.sectionTitle}>Razorpay Orders (Last 20)</Text>
+            <Text style={styles.sectionTitle}>Online Payment Orders (Last 20)</Text>
             {razorpayOrders.length === 0 ? (
                 <View style={styles.emptyCard}>
-                    <Text style={styles.emptyText}>No Razorpay order data found in transaction notes</Text>
+                    <Text style={styles.emptyText}>No online payments found</Text>
                 </View>
             ) : (
                 razorpayOrders.map(order => (
@@ -209,25 +209,6 @@ export function DiagnosticsTab({ transactions, schedules, memberships }: Diagnos
                     </View>
                 ))
             )}
-
-            {/* Placeholder sections */}
-            <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Webhook Events</Text>
-            <View style={styles.todoCard}>
-                <Text style={styles.todoTitle}>Feature Not Available</Text>
-                <Text style={styles.todoText}>
-                    Requires webhook persistence table — TODO. Webhook events are not currently stored in the
-                    database.
-                </Text>
-            </View>
-
-            <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Refund History</Text>
-            <View style={styles.todoCard}>
-                <Text style={styles.todoTitle}>Feature Not Available</Text>
-                <Text style={styles.todoText}>
-                    Requires refunds table or Razorpay API proxy — TODO. Direct Razorpay API calls from
-                    client are not recommended.
-                </Text>
-            </View>
         </ScrollView>
     );
 }

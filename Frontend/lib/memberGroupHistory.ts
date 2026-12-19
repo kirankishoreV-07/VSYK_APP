@@ -3,6 +3,9 @@
 import { supabase } from './supabase';
 import {
   dedupeAuctionCycles,
+  participationShareOf,
+  scaleCyclesToShare,
+  toDateString,
   getCycleDueAmount,
   type AuctionCycleInfo,
 } from './chitPayments';
@@ -160,7 +163,7 @@ function buildVirtualSchedules(
       amount: monthlyInstallment,
       paid: false,
       paid_at: null,
-      due_date: due.toISOString().split('T')[0],
+      due_date: toDateString(due),
     });
   }
   return rows;
@@ -202,7 +205,7 @@ export async function fetchGroupHistoryDetail(
   const { data: membership, error: memberError } = await supabase
     .from('chit_members')
     .select(`
-      id, current_month, bid_status,
+      id, current_month, bid_status, participation_share,
       chit_group:chit_groups (
         id, name, value, duration_months, monthly_installment, status, accounting_type, start_date
       )
@@ -211,17 +214,22 @@ export async function fetchGroupHistoryDetail(
     .eq('customer_id', memberId)
     .maybeSingle();
 
-  if (memberError || !membership) throw new Error('Group membership not found');
+  if (memberError) throw memberError;
+  if (!membership) throw new Error('Group membership not found');
 
-  const group = (membership as any).chit_group;
+  const share = participationShareOf(membership as any);
+  const group = {
+    ...(membership as any).chit_group,
+    monthly_installment: Math.round(Number((membership as any).chit_group?.monthly_installment || 0) * share),
+  };
   const isUnaccounted = group.accounting_type === 'unaccounted';
   const durationMonths = group.duration_months || 0;
 
   const [
-    { data: schedules },
-    { data: transactions },
-    { data: cashRows },
-    { data: auctionRows },
+    { data: schedules, error: schedulesError },
+    { data: transactions, error: transactionsError },
+    { data: cashRows, error: cashError },
+    { data: auctionRows, error: auctionsError },
   ] = await Promise.all([
     supabase
       .from('payment_schedules')
@@ -244,7 +252,11 @@ export async function fetchGroupHistoryDetail(
       .order('auction_number'),
   ]);
 
-  const auctions = dedupeAuctionCycles((auctionRows || []) as AuctionCycleInfo[]);
+  // Showing "nothing paid" because one query failed would be worse than an error.
+  const loadError = schedulesError || transactionsError || cashError || auctionsError;
+  if (loadError) throw loadError;
+
+  const auctions = scaleCyclesToShare(dedupeAuctionCycles((auctionRows || []) as AuctionCycleInfo[]), share);
   const auctionsById = new Map(auctions.filter((a) => a.id).map((a) => [a.id!, a]));
   const auctionByMonth = new Map(
     auctions
@@ -586,6 +598,7 @@ export function computeCustomerUpcomingDues(params: {
     id: string;
     chit_group_id: string;
     ticket_number?: string | null;
+    participation_share?: number | null;
     chit_groups: {
       name: string;
       duration_months: number;
@@ -607,11 +620,18 @@ export function computeCustomerUpcomingDues(params: {
   for (const membership of params.memberships) {
     if (membership.bid_status !== 'active' && membership.bid_status !== 'bidding') continue;
 
-    const group = membership.chit_groups;
+    const share = participationShareOf(membership);
+    const group = {
+      ...membership.chit_groups,
+      monthly_installment: Math.round(membership.chit_groups.monthly_installment * share),
+    };
     const memberSchedules = params.schedules.filter((s) => s.chit_member_id === membership.id);
     const memberCash = params.cashCollections.filter((c) => c.chit_member_id === membership.id);
     const memberTx = params.transactions.filter((t) => t.chit_member_id === membership.id);
-    const groupAuctions = params.auctions.filter((a) => a.chit_group_id === membership.chit_group_id);
+    const groupAuctions = scaleCyclesToShare(
+      params.auctions.filter((a) => a.chit_group_id === membership.chit_group_id),
+      share,
+    );
 
     const months = buildMemberPaymentMonths({
       membershipId: membership.id,

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { AppLogo } from '../../components/AppLogo';
 import Svg, { Path } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
@@ -10,6 +11,7 @@ import { Colors, Shadows } from '../../lib/constants';
 
 export default function AdminSettings() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [adminName, setAdminName] = useState('Administrator');
   const [refreshing, setRefreshing] = useState(false);
 
@@ -41,7 +43,9 @@ export default function AdminSettings() {
           text: "Logout", 
           style: "destructive",
           onPress: async () => {
-            await supabase.auth.signOut();
+            // Local sign-out works even with no connection.
+            await supabase.auth.signOut({ scope: 'local' });
+            queryClient.clear();
             router.replace('/(auth)/login');
           }
         }
@@ -122,6 +126,27 @@ export default function AdminSettings() {
               </Svg>
             </View>
             <Text style={styles.menuText}>Collections Follow-ups</Text>
+          </View>
+          <Svg width={20} height={20} viewBox="0 0 24 24" fill="#94A3B8">
+            <Path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z" />
+          </Svg>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.menuItem}
+          activeOpacity={0.7}
+          onPress={() => {
+            Haptics.selectionAsync();
+            router.push('/(admin)/deletion-requests');
+          }}
+        >
+          <View style={styles.menuItemLeft}>
+            <View style={[styles.iconBox, { backgroundColor: '#FFF7ED' }]}>
+              <Svg width={20} height={20} viewBox="0 0 24 24" fill="#C2410C">
+                <Path d="M14 8c0-2.21-1.79-4-4-4S6 5.79 6 8s1.79 4 4 4 4-1.79 4-4zm3 2v2h6v-2h-6zM2 18v2h16v-2c0-2.66-5.33-4-8-4s-8 1.34-8 4z" />
+              </Svg>
+            </View>
+            <Text style={styles.menuText}>Account Deletion Requests</Text>
           </View>
           <Svg width={20} height={20} viewBox="0 0 24 24" fill="#94A3B8">
             <Path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z" />

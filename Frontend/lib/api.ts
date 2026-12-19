@@ -1,8 +1,26 @@
+import i18n from './i18n';
 import { supabase } from './supabase';
 
 export const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || '';
 
 const REQUEST_TIMEOUT_MS = 15_000;
+
+/** Error from the VSYK backend. status 0 means the server was never reached. */
+export class ApiError extends Error {
+    constructor(message: string, public readonly status: number, public readonly data: any = {}) {
+        super(message);
+        this.name = 'ApiError';
+    }
+}
+
+/** Turn a failed fetch into something a customer can act on. */
+function connectionError(error: any): ApiError {
+    if (__DEV__) console.warn(`[api] ${API_BASE_URL} unreachable:`, error?.message || error);
+    return new ApiError(
+        i18n.t(error?.name === 'AbortError' ? 'errors.serverSlow' : 'errors.noConnection'),
+        0,
+    );
+}
 
 async function postJson<T>(
     path: string,
@@ -10,7 +28,7 @@ async function postJson<T>(
     headers: Record<string, string>,
 ): Promise<T> {
     if (!API_BASE_URL) {
-        throw new Error('API base URL is not configured.');
+        throw new ApiError(i18n.t('errors.serverProblem'), 0);
     }
 
     const controller = new AbortController();
@@ -25,14 +43,7 @@ async function postJson<T>(
             signal: controller.signal,
         });
     } catch (error: any) {
-        const developmentTarget = __DEV__ ? ` (${API_BASE_URL})` : '';
-        if (error?.name === 'AbortError') {
-            throw new Error(`The VSYK server took too long to respond${developmentTarget}.`);
-        }
-        throw new Error(
-            `Cannot reach the VSYK server${developmentTarget}. ` +
-            'Make sure the backend is running and this device is on the same network.',
-        );
+        throw connectionError(error);
     } finally {
         clearTimeout(timeout);
     }
@@ -44,14 +55,14 @@ async function postJson<T>(
             data = JSON.parse(responseText);
         } catch {
             if (!response.ok) {
-                throw new Error(`Server returned HTTP ${response.status}.`);
+                throw new ApiError(i18n.t('errors.serverProblem'), response.status);
             }
-            throw new Error('Server returned an invalid response.');
+            throw new ApiError(i18n.t('errors.serverProblem'), response.status);
         }
     }
 
     if (!response.ok) {
-        throw new Error(data?.error || `Request failed with HTTP ${response.status}.`);
+        throw new ApiError(data?.error || i18n.t('errors.serverProblem'), response.status, data);
     }
     return data as T;
 }
@@ -68,7 +79,7 @@ export async function apiPost<T>(path: string, payload: unknown): Promise<T> {
  */
 export async function apiPostAdmin<T>(path: string, payload: unknown): Promise<T> {
     if (!API_BASE_URL) {
-        throw new Error('API base URL is not configured.');
+        throw new ApiError(i18n.t('errors.serverProblem'), 0);
     }
     const { data: { session } } = await supabase.auth.getSession();
     const token = session?.access_token;
@@ -84,7 +95,7 @@ export async function apiPostAdmin<T>(path: string, payload: unknown): Promise<T
 
 async function adminRequest<T>(method: 'GET' | 'DELETE', path: string, payload?: unknown): Promise<T> {
     if (!API_BASE_URL) {
-        throw new Error('API base URL is not configured.');
+        throw new ApiError(i18n.t('errors.serverProblem'), 0);
     }
     const { data: { session } } = await supabase.auth.getSession();
     const token = session?.access_token;
@@ -106,14 +117,7 @@ async function adminRequest<T>(method: 'GET' | 'DELETE', path: string, payload?:
             signal: controller.signal,
         });
     } catch (error: any) {
-        const developmentTarget = __DEV__ ? ` (${API_BASE_URL})` : '';
-        if (error?.name === 'AbortError') {
-            throw new Error(`The VSYK server took too long to respond${developmentTarget}. Refresh before trying again.`);
-        }
-        throw new Error(
-            `Cannot reach the VSYK server${developmentTarget}. ` +
-            'Make sure the backend is running and this device is on the same network.',
-        );
+        throw connectionError(error);
     } finally {
         clearTimeout(timeout);
     }
@@ -124,10 +128,10 @@ async function adminRequest<T>(method: 'GET' | 'DELETE', path: string, payload?:
         try {
             data = JSON.parse(responseText);
         } catch {
-            throw new Error(response.ok ? 'Server returned an invalid response.' : `Server returned HTTP ${response.status}.`);
+            throw new ApiError(i18n.t('errors.serverProblem'), response.status);
         }
     }
-    if (!response.ok) throw new Error(data?.error || `Request failed with HTTP ${response.status}.`);
+    if (!response.ok) throw new ApiError(data?.error || i18n.t('errors.serverProblem'), response.status, data);
     return data as T;
 }
 
@@ -146,12 +150,12 @@ export function apiDeleteAdmin<T>(path: string, payload: unknown): Promise<T> {
  */
 export async function apiPostAuthed<T>(path: string, payload: unknown): Promise<T> {
     if (!API_BASE_URL) {
-        throw new Error('API base URL is not configured.');
+        throw new ApiError(i18n.t('errors.serverProblem'), 0);
     }
     const { data: { session } } = await supabase.auth.getSession();
     const token = session?.access_token;
     if (!token) {
-        throw new Error('Your session has expired. Please log in again.');
+        throw new ApiError(i18n.t('errors.notAuthenticated'), 401);
     }
 
     return postJson<T>(path, payload, {

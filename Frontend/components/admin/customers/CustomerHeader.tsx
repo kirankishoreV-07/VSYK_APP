@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Linking } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Linking, Alert } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import type { Customer } from './types';
 import { deriveRiskLevel, formatDateIST } from './utils';
@@ -22,13 +22,13 @@ export function CustomerHeader({ customer, overdueCount, onTimePercentage }: Cus
     const handleCall = async () => {
         if (!customer.phone) return;
         const url = `tel:${customer.phone}`;
-        if (await Linking.canOpenURL(url)) Linking.openURL(url);
+        await Linking.openURL(url).catch(() => Alert.alert('Not available', 'This phone has no app that can open this.'));
     };
 
     const handleEmail = async () => {
         if (!customer.email) return;
         const url = `mailto:${customer.email}`;
-        if (await Linking.canOpenURL(url)) Linking.openURL(url);
+        await Linking.openURL(url).catch(() => Alert.alert('Not available', 'This phone has no app that can open this.'));
     };
 
     const initials = customer.full_name

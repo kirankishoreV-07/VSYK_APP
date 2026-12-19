@@ -15,7 +15,7 @@ import Svg, { Path } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { supabase } from '../../../lib/supabase';
 import { RecordCashCollectionModal } from '../customers/RecordCashCollectionModal';
-import { getCycleDueAmount as getExactCycleDueAmount, getCashCycleDueAmount, getFullyCollectedMonths } from '../../../lib/chitPayments';
+import { getCycleDueAmount as getExactCycleDueAmount, getCashCycleDueAmount, getFullyCollectedMonths, participationShareOf, scaleCyclesToShare } from '../../../lib/chitPayments';
 import { isAuctionScheduledDisplay } from '../../../lib/auctionUtils';
 import { isMemberAuctionWinner, WINNER_HIGHLIGHT } from '../../../lib/auctionWinner';
 import { buildCsvDocument, paiseToCsvAmount, shareCsvFile } from '../../../lib/csvExport';
@@ -68,7 +68,7 @@ export function GroupMemberPaymentModal({
   visible,
   member,
   group,
-  deduplicatedAuctions,
+  deduplicatedAuctions: groupAuctions,
   onClose,
   onMemberRemoved,
   onRequestSettlement,
@@ -81,6 +81,14 @@ export function GroupMemberPaymentModal({
   const [paymentAmount, setPaymentAmount] = useState('');
   const [selectedAuctionId, setSelectedAuctionId] = useState('');
   const [loggingPayment, setLoggingPayment] = useState(false);
+
+  // Amounts on this screen are this member's own (half ticket = half due).
+  const share = participationShareOf(member);
+  const memberInstallment = Math.round(Number(group?.monthly_installment || 0) * share);
+  const deduplicatedAuctions = scaleCyclesToShare(groupAuctions, share);
+
+  // The ledger also holds dividends and prize payouts, which the member did not pay.
+  const installmentsPaid = transactions.filter((tx) => tx.payment_type === 'installment' && tx.status === 'completed');
 
   const isUnaccountedGroup = group?.accounting_type === 'unaccounted';
   const getCycleDueAmount = isUnaccountedGroup ? getCashCycleDueAmount : getExactCycleDueAmount;
@@ -114,11 +122,12 @@ export function GroupMemberPaymentModal({
 
   const fetchTransactions = useCallback(async (chitMemberId: string) => {
     try {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('chit_member_transactions')
         .select('*, auctions(auction_number)')
         .eq('chit_member_id', chitMemberId)
         .order('transaction_date', { ascending: false });
+      if (error) throw error;
       setTransactions(data || []);
     } catch (err) {
       console.error('Error fetching tx:', err);
@@ -140,6 +149,7 @@ export function GroupMemberPaymentModal({
     chit_group_id: group.id,
     customer_id: m.customer_id,
     ticket_number: m.ticket_number ? String(m.ticket_number) : null,
+    participation_share: share,
     current_month: m.current_month || 1,
     bid_status: (m.bid_status as ChitMember['bid_status']) || 'active',
     joined_at: m.joined_at || new Date().toISOString(),
@@ -254,7 +264,7 @@ export function GroupMemberPaymentModal({
             memberCashCollections.map((cc) => {
               const cycleDue = getCycleDueAmount(
                 cc.month_number,
-                group?.monthly_installment || 0,
+                memberInstallment,
                 deduplicatedAuctions,
               );
               const status =
@@ -337,11 +347,11 @@ export function GroupMemberPaymentModal({
             onClose={() => { setShowRecordCash(false); setEditingCashCollection(null); }}
             onBack={() => { setShowRecordCash(false); setEditingCashCollection(null); }}
             membership={buildCashMembership(member)}
-            auctions={deduplicatedAuctions}
+            auctions={groupAuctions}
             cashCollections={memberCashCollections}
             coveredMonths={getFullyCollectedMonths(
               memberCashCollections,
-              group?.monthly_installment || 0,
+              memberInstallment,
               deduplicatedAuctions,
               editingCashCollection?.id,
             )}
@@ -363,7 +373,7 @@ export function GroupMemberPaymentModal({
                   ₹{(
                     (isUnaccountedGroup
                       ? memberCashCollections.reduce((sum, cc) => sum + (cc.amount || 0), 0)
-                      : transactions.reduce((sum, tx) => sum + (tx.amount || 0), 0)) / 100
+                      : installmentsPaid.reduce((sum, tx) => sum + (tx.amount || 0), 0)) / 100
                   ).toLocaleString('en-IN')}
                 </Text>
                 <View style={styles.txSummaryDivider} />
@@ -371,7 +381,7 @@ export function GroupMemberPaymentModal({
                   <Text style={styles.txSummarySubText}>
                     {isUnaccountedGroup
                       ? `${memberCashCollections.length} Cash Collections`
-                      : `${transactions.length} Transactions`}
+                      : `${installmentsPaid.length} Payments`}
                   </Text>
                   <View style={styles.statusBadge}>
                     <Text style={[styles.statusText, { color: isUnaccountedGroup ? '#01789E' : '#10B981' }]}>
@@ -397,7 +407,7 @@ export function GroupMemberPaymentModal({
                   memberCashCollections.map((cc) => {
                     const cycleDue = getCycleDueAmount(
                       cc.month_number,
-                      group?.monthly_installment || 0,
+                      memberInstallment,
                       deduplicatedAuctions,
                     );
                     const monthAuction = deduplicatedAuctions.find(
@@ -520,7 +530,7 @@ export function GroupMemberPaymentModal({
                 {deduplicatedAuctions.map((a) => {
                   const cycleDue = getCycleDueAmount(
                     a.auction_number || 0,
-                    group?.monthly_installment || 0,
+                    memberInstallment,
                     deduplicatedAuctions,
                   );
                   const isPending = cycleDue == null;
@@ -584,7 +594,7 @@ export function GroupMemberPaymentModal({
               if (!selected) return null;
               const due = getCycleDueAmount(
                 selected.auction_number || 0,
-                group?.monthly_installment || 0,
+                memberInstallment,
                 deduplicatedAuctions,
               );
               if (due == null) return null;

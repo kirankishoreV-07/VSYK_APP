@@ -192,7 +192,7 @@ export function OverviewTab({
                         </Text>
                     </View>
                     {onViewGroupPayments && dueSummary.totalCount > 0 && (
-                        <TouchableOpacity style={styles.duesManageBtn} onPress={onViewGroupPayments}>
+                        <TouchableOpacity style={styles.duesManageBtn} hitSlop={10} onPress={onViewGroupPayments}>
                             <Text style={styles.duesManageBtnText}>COLLECT</Text>
                         </TouchableOpacity>
                     )}

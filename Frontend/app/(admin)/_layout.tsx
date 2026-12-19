@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Tabs, usePathname, useRouter } from 'expo-router';
 import { BlurView } from 'expo-blur';
 import { StyleSheet, Platform, View, ActivityIndicator } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
-import { supabase } from '../../lib/supabase';
+import { readStoredSession, supabase } from '../../lib/supabase';
+import { ErrorState } from '../../components/ErrorState';
 
 function parentPathForNestedAdminRoute(pathname: string): string | null {
   if (/^\/customers\/[^/]+\/(groups|payments|auctions|diagnostics|activity)$/.test(pathname)) {
@@ -14,7 +16,7 @@ function parentPathForNestedAdminRoute(pathname: string): string | null {
   if (/^\/groups\/[^/]+\/members$/.test(pathname)) return pathname.replace(/\/members$/, '');
   if (/^\/groups\/[^/]+$/.test(pathname)) return '/groups';
   if (pathname === '/auctions/live') return '/auctions';
-  if (pathname === '/reports') return '/settings';
+  if (pathname === '/reports' || pathname === '/deletion-requests') return '/settings';
   if (pathname === '/collections/followups') return '/dashboard';
   if (pathname === '/collections/group') return '/collections/followups';
   return null;
@@ -45,41 +47,70 @@ function useWebAdminHistoryGuard() {
 function useAdminGuard() {
   const router = useRouter();
   const [checked, setChecked] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     async function check() {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
-        if (!cancelled) router.replace('/(auth)/login');
+      const stored = await readStoredSession();
+      if (cancelled) return;
+      if (stored.status === 'offline') {
+        setFailed(true);
         return;
       }
-      const { data: adminRow } = await supabase
+      if (stored.status === 'none') {
+        router.replace('/(auth)/login');
+        return;
+      }
+      const { session } = stored;
+      const { data: adminRow, error } = await supabase
         .from('admin_users')
         .select('id')
         .eq('id', session.user.id)
         .maybeSingle();
-      if (!adminRow) {
-        if (!cancelled) router.replace('/(auth)/login');
+      if (cancelled) return;
+      // Not being able to ask is not the same as not being an admin.
+      if (error) {
+        setFailed(true);
         return;
       }
-      if (!cancelled) setChecked(true);
+      if (!adminRow) {
+        router.replace('/(auth)/login');
+        return;
+      }
+      setChecked(true);
     }
     check();
     return () => { cancelled = true; };
+  }, [router, attempt]);
+
+  // An expired or revoked session must not leave admin screens silently failing.
+  useEffect(() => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_OUT') router.replace('/(auth)/login');
+    });
+    return () => subscription.unsubscribe();
   }, [router]);
 
-  return checked;
+  return { checked, failed, retry: () => { setFailed(false); setAttempt((n) => n + 1); } };
 }
 
 export default function AdminLayout() {
-  const isAdmin = useAdminGuard();
+  const guard = useAdminGuard();
+  const insets = useSafeAreaInsets();
   useWebAdminHistoryGuard();
 
-  if (!isAdmin) {
+  // Android draws the app behind its navigation bar: lift the bar and the
+  // content by that much so nothing sits under the system buttons.
+  const androidInset = Platform.OS === 'android' ? insets.bottom : 0;
+
+  if (!guard.checked) {
     return (
       <View style={styles.loadingScreen}>
-        <ActivityIndicator size="large" color="#005E7D" />
+        {guard.failed
+          ? <ErrorState onRetry={guard.retry} />
+          : <ActivityIndicator size="large" color="#005E7D" />}
       </View>
     );
   }
@@ -88,7 +119,10 @@ export default function AdminLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarStyle: styles.tabBar,
+        tabBarStyle: androidInset
+          ? [styles.tabBar, { height: 72 + androidInset, paddingBottom: androidInset }]
+          : styles.tabBar,
+        sceneStyle: androidInset ? { paddingBottom: androidInset } : undefined,
         // Expo Router registers every route below this layout with the tab
         // navigator. Default every discovered route to hidden, then opt the
         // five real top-level destinations back in below. This prevents
@@ -194,6 +228,10 @@ export default function AdminLayout() {
       />
 
       {/* ── HIDDEN ROUTES ── */}
+      <Tabs.Screen
+        name="deletion-requests"
+        options={{ href: null, title: 'Deletion Requests' }}
+      />
       <Tabs.Screen
         name="reports"
         options={{ href: null, title: 'Reports' }}

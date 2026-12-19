@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LocalizedText as Text } from '../../components/LocalizedText';
+import { ErrorState } from '../../components/ErrorState';
 import { useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Svg, { Path } from 'react-native-svg';
@@ -102,7 +103,7 @@ export default function WalletScreen() {
   const router = useRouter();
   const { memberId } = useMemberSession();
   const queryClient = useQueryClient();
-  const { data: groups, isLoading, isRefetching, refetch } = useMemberGroups(memberId);
+  const { data: groups, isLoading, isRefetching, error, refetch } = useMemberGroups(memberId);
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchActive, setIsSearchActive] = useState(false);
   const [filter, setFilter] = useState<'all' | 'active' | 'completed'>('all');
@@ -194,6 +195,8 @@ export default function WalletScreen() {
 
         {isLoading ? (
           <ActivityIndicator color={Colors.primary} size="large" style={{ marginTop: 40 }} />
+        ) : error ? (
+          <ErrorState onRetry={() => { void refetch(); }} retrying={isRefetching} />
         ) : filtered.length === 0 ? (
           <View style={s.emptyCard}>
             <Text style={s.emptyTitle}>{t('history.noGroups')}</Text>

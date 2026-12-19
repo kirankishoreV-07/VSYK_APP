@@ -5,7 +5,6 @@ import {
   TouchableOpacity,
   ScrollView,
   StyleSheet,
-  Switch,
   KeyboardAvoidingView,
   Keyboard,
   Platform,
@@ -15,11 +14,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LocalizedText as Text } from '../../components/LocalizedText';
 import { useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
+import * as WebBrowser from 'expo-web-browser';
 import { Image } from 'expo-image';
 import Svg, { Path } from 'react-native-svg';
 import { Colors, Shadows, Spacing, Radii } from '../../lib/constants';
 import { supabase } from '../../lib/supabase';
-import { apiPost } from '../../lib/api';
+import { ApiError, apiPost } from '../../lib/api';
+import { isIndianMobile, toLocalMobile } from '../../lib/phone';
+import { openSupport, PRIVACY_POLICY_URL } from '../../lib/support';
 import { useMemberSession } from '../../lib/MemberSessionContext';
 import { useTranslation } from 'react-i18next';
 import { setAppLanguage } from '../../lib/i18n';
@@ -49,7 +51,6 @@ export default function LoginScreen() {
   const [memberStep, setMemberStep] = useState<'phone' | 'otp'>('phone');
   const [otp, setOtp] = useState('');
   const [resendIn, setResendIn] = useState(0);
-  const [biometricEnabled, setBiometricEnabled] = useState(false);
   const adminEmailRef = useRef<TextInput>(null);
   const adminPasswordRef = useRef<TextInput>(null);
 
@@ -60,14 +61,13 @@ export default function LoginScreen() {
     return () => clearTimeout(t);
   }, [resendIn]);
 
-  const cleanMemberPhone = () => phone.trim().replace(/\D/g, '').replace(/^91/, '').slice(-10);
 
   // Step 1 — request an OTP delivered over WhatsApp. The backend is the sole
   // authority on eligibility; we intentionally show a generic message so the
   // screen never reveals whether a number is registered.
   const handleRequestOtp = async () => {
-    const cleanPhone = cleanMemberPhone();
-    if (cleanPhone.length !== 10) {
+    const cleanPhone = toLocalMobile(phone);
+    if (!isIndianMobile(cleanPhone)) {
       Alert.alert(t('login.invalidNumber'), t('login.invalidNumberMessage'));
       return;
     }
@@ -79,6 +79,13 @@ export default function LoginScreen() {
       setMemberStep('otp');
       setResendIn(60);
     } catch (err: any) {
+      // "Please wait" means a code went out less than a minute ago and still
+      // works, so let the customer enter it instead of leaving them stuck.
+      if (err instanceof ApiError && err.status === 429 && memberStep === 'phone') {
+        setOtp('');
+        setMemberStep('otp');
+        setResendIn(60);
+      }
       Alert.alert(t('login.otpSendFailed'), err?.message || t('common.tryAgain'));
     } finally {
       setLoading(false);
@@ -87,7 +94,7 @@ export default function LoginScreen() {
 
   // Step 2 — verify the OTP and install the real authenticated session.
   const handleVerifyOtp = async () => {
-    const cleanPhone = cleanMemberPhone();
+    const cleanPhone = toLocalMobile(phone);
     if (!/^\d{6}$/.test(otp)) {
       Alert.alert(t('login.invalidOtp'), t('login.invalidOtpMessage'));
       return;
@@ -169,9 +176,6 @@ export default function LoginScreen() {
       {/* Top App Bar */}
       <View style={styles.appBar}>
         <View style={styles.appBarLeft}>
-          <Svg width={24} height={24} viewBox="0 0 24 24" fill={Colors.primary}>
-            <Path d="M4 10h16v2H4v-2Zm0-4h16v2H4V6Zm0 8h16v2H4v-2Z" />
-          </Svg>
           <Text style={styles.appBarTitle}>VSYK CHITS</Text>
         </View>
         <TouchableOpacity
@@ -273,9 +277,10 @@ export default function LoginScreen() {
                         placeholder={t('login.phonePlaceholder')}
                         placeholderTextColor="#CBD5E1"
                         keyboardType="phone-pad"
-                        maxLength={10}
+                        autoComplete="tel"
+                        textContentType="telephoneNumber"
                         value={phone}
-                        onChangeText={setPhone}
+                        onChangeText={(value) => setPhone(toLocalMobile(value))}
                         editable={!loading}
                       />
                     </View>
@@ -322,11 +327,14 @@ export default function LoginScreen() {
                       onChangeText={(t) => setOtp(t.replace(/\D/g, ''))}
                       editable={!loading}
                       autoFocus
+                      autoComplete="sms-otp"
+                      textContentType="oneTimeCode"
+                      accessibilityLabel={t('login.enterOtp')}
                     />
                   </View>
 
                   <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 13, color: '#94A3B8', marginBottom: 8, textAlign: 'center' }}>
-                    {t('login.sentToWhatsApp', { phone: phone.slice(-10) })}
+                    {t('login.sentToWhatsApp', { phone })}
                   </Text>
 
                   {/* Verify Button */}
@@ -381,7 +389,7 @@ export default function LoginScreen() {
                     blurOnSubmit={false}
                   />
                   <Text style={styles.inputHint}>
-                    Use your registered admin username or Supabase email.
+                    Use your registered admin username or email.
                   </Text>
                 </View>
 
@@ -442,43 +450,26 @@ export default function LoginScreen() {
             )}
           </View>
 
-          {/* Biometric Toggle */}
-          <View style={styles.biometricCard}>
-            <View style={styles.biometricLeft}>
-              <View style={styles.biometricIcon}>
-                <Svg width={24} height={24} viewBox="0 0 24 24" fill={Colors.secondary}>
-                  <Path d="M17.81 4.47c-.08 0-.16-.02-.23-.06C15.66 3.42 14 3 12.01 3c-1.98 0-3.86.47-5.57 1.41-.24.13-.54.04-.68-.2-.13-.24-.04-.55.2-.68C7.82 2.52 9.86 2 12.01 2c2.13 0 3.99.47 6.03 1.52.25.13.34.43.21.67-.09.18-.26.28-.44.28zM3.5 9.72c-.1 0-.2-.03-.29-.09-.23-.16-.28-.47-.12-.7.99-1.4 2.25-2.51 3.75-3.3C8.36 4.83 10.14 4.42 12 4.42c1.87 0 3.65.41 5.16 1.21 1.5.79 2.76 1.9 3.75 3.3.16.22.1.54-.12.7-.23.16-.54.11-.7-.12-.9-1.26-2.04-2.27-3.39-2.98-1.37-.72-2.97-1.1-4.7-1.1s-3.33.39-4.7 1.1c-1.35.71-2.49 1.72-3.39 2.98-.09.14-.25.21-.41.21zM9.75 21.79c-.13 0-.26-.05-.35-.15-.87-.87-1.34-1.43-2.01-2.64-.69-1.23-1.05-2.73-1.05-4.34 0-2.97 2.54-5.39 5.66-5.39s5.66 2.42 5.66 5.39c0 .28-.22.5-.5.5s-.5-.22-.5-.5c0-2.42-2.09-4.39-4.66-4.39-2.57 0-4.66 1.97-4.66 4.39 0 1.44.32 2.77.93 3.85.64 1.15 1.08 1.64 1.85 2.42.19.2.19.51 0 .71-.11.1-.24.15-.37.15zM16.92 19.94c-1.19 0-2.24-.3-3.1-.89-1.49-1.01-2.38-2.65-2.38-4.39 0-.28.22-.5.5-.5s.5.22.5.5c0 1.41.72 2.74 1.94 3.56.71.48 1.54.71 2.54.71.24 0 .64-.03 1.04-.1.27-.05.53.13.58.41.05.27-.13.53-.41.58-.57.11-1.07.12-1.21.12zM14.91 22c-.04 0-.09-.01-.13-.02-1.59-.44-2.63-1.03-3.72-2.1-1.4-1.39-2.17-3.24-2.17-5.22 0-1.62 1.38-2.94 3.08-2.94s3.08 1.32 3.08 2.94c0 1.07.93 1.94 2.08 1.94s2.08-.87 2.08-1.94c0-3.77-3.25-6.83-7.25-6.83-2.84 0-5.44 1.58-6.61 4.03-.39.81-.59 1.76-.59 2.8 0 .78.07 2.01.67 3.61.1.26-.03.55-.29.64-.26.1-.55-.04-.64-.29-.49-1.31-.73-2.61-.73-3.96 0-1.2.23-2.29.68-3.24 1.33-2.79 4.28-4.6 7.51-4.6 4.55 0 8.25 3.51 8.25 7.83 0 1.62-1.38 2.94-3.08 2.94s-3.08-1.32-3.08-2.94c0-1.07-.93-1.94-2.08-1.94s-2.08.87-2.08 1.94c0 1.71.66 3.31 1.87 4.51.95.94 1.86 1.46 3.27 1.85.27.07.42.35.35.61-.05.23-.26.38-.48.38z" />
-                </Svg>
-              </View>
-              <View>
-                <Text style={styles.biometricTitle}>{role === 'member' ? t('login.enableBiometric') : 'Enable Biometric Login'}</Text>
-                <Text style={styles.biometricSub}>{role === 'member' ? t('login.biometricTypes') : 'Face ID or fingerprint'}</Text>
-              </View>
-            </View>
-            <Switch
-              value={biometricEnabled}
-              onValueChange={(val) => {
-                setBiometricEnabled(val);
-                Haptics.selectionAsync();
-              }}
-              trackColor={{ false: '#E2E8F0', true: Colors.secondary }}
-              thumbColor="#FFFFFF"
-            />
-          </View>
-
-          {/* Support Link */}
+          {/* Support + privacy */}
           <View style={styles.supportRow}>
             <Text style={styles.supportText}>
-              {role === 'member' ? t('login.needHelp') : 'Need help logging in?'}{' '}
-              <Text style={styles.supportLink}>{role === 'member' ? t('login.contactSupport') : 'Contact Support'}</Text>
+              {role === 'member' ? t('login.needHelp') : 'Need help logging in?'}
             </Text>
+            <TouchableOpacity
+              style={styles.linkBtn}
+              accessibilityRole="link"
+              onPress={() => { openSupport().catch(() => Alert.alert(t('login.contactSupport'), t('errors.supportUnavailable'))); }}
+            >
+              <Text style={styles.supportLink}>{role === 'member' ? t('login.contactSupport') : 'Contact Support'}</Text>
+            </TouchableOpacity>
           </View>
-
-          {/* Footer */}
-          <View style={styles.footer}>
-            <Text style={styles.footerTitle}>{role === 'member' ? t('login.securedBy') : 'Secured by VSYK Quantum Vault'}</Text>
-            <Text style={styles.footerVersion}>{role === 'member' ? t('login.encryption') : 'v2.4.0 · Enterprise Grade Encryption'}</Text>
-          </View>
+          <TouchableOpacity
+            style={[styles.linkBtn, { alignSelf: 'center' }]}
+            accessibilityRole="link"
+            onPress={() => { WebBrowser.openBrowserAsync(PRIVACY_POLICY_URL).catch(() => Alert.alert(t('privacy.title'), t('errors.noConnection'))); }}
+          >
+            <Text style={styles.supportLink}>{role === 'member' ? t('profile.privacyPolicy') : 'Privacy Policy'}</Text>
+          </TouchableOpacity>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -513,9 +504,9 @@ const styles = StyleSheet.create({
     letterSpacing: -1,
   },
   translateBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: '#F1F5F9',
     alignItems: 'center',
     justifyContent: 'center',
@@ -722,69 +713,22 @@ const styles = StyleSheet.create({
     fontSize: 18,
     color: Colors.onBackground,
   },
-  biometricCard: {
+  supportRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: Spacing.md,
-    backgroundColor: '#FFFFFF',
-    borderRadius: Radii.xl,
-    borderWidth: 1,
-    borderColor: '#F1F5F9',
-    marginBottom: Spacing.md,
-    ...Shadows.blueTint,
-  },
-  biometricLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.md,
-  },
-  biometricIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(16,215,205,0.1)',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'center',
+    marginTop: Spacing.md,
   },
-  biometricTitle: {
-    fontFamily: 'Inter_600SemiBold',
-    fontSize: 12,
-    color: Colors.onSurface,
-  },
-  biometricSub: {
-    fontFamily: 'Inter_500Medium',
-    fontSize: 10,
-    color: Colors.onSurfaceVariant,
-  },
-  supportRow: {
-    alignItems: 'center',
-    marginBottom: Spacing.xxl,
-  },
+  linkBtn: { minHeight: 48, paddingHorizontal: 8, justifyContent: 'center' },
   supportText: {
     fontFamily: 'Inter_600SemiBold',
-    fontSize: 12,
+    fontSize: 14,
     color: Colors.onSurfaceVariant,
   },
   supportLink: {
-    color: Colors.secondary,
+    fontSize: 14,
+    color: Colors.primary,
     fontFamily: 'Inter_700Bold',
-  },
-  footer: {
-    alignItems: 'center',
-    paddingVertical: Spacing.xl,
-    gap: 4,
-  },
-  footerTitle: {
-    fontFamily: 'Inter_500Medium',
-    fontSize: 10,
-    color: '#94A3B8',
-    letterSpacing: 2,
-    textTransform: 'uppercase',
-  },
-  footerVersion: {
-    fontFamily: 'Inter_500Medium',
-    fontSize: 10,
-    color: '#CBD5E1',
   },
 });

@@ -23,7 +23,7 @@ export default function PrivacyPolicyScreen() {
   const handleBack = useParentBack('/(tabs)/profile');
 
   return (
-    <SafeAreaView style={s.safeArea}>
+    <SafeAreaView style={s.safeArea} edges={['top']}>
       <View style={s.appBar}>
         <TouchableOpacity
           style={s.backBtn}
@@ -36,7 +36,7 @@ export default function PrivacyPolicyScreen() {
           </Svg>
         </TouchableOpacity>
         <Text style={s.appBarTitle}>{t('privacy.title')}</Text>
-        <View style={{ width: 22 }} />
+        <View style={{ width: 48 }} />
       </View>
 
       <ScrollView contentContainerStyle={s.content}>
@@ -66,10 +66,10 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    height: 52,
+    paddingHorizontal: 8,
+    height: 64,
   },
-  backBtn: { padding: 4 },
+  backBtn: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   appBarTitle: { fontFamily: 'Inter_700Bold', fontSize: 17, color: '#0F172A' },
   content: { padding: 20, paddingBottom: 60 },
   updated: { fontFamily: 'Inter_500Medium', fontSize: 12, color: '#94A3B8', marginBottom: 20 },

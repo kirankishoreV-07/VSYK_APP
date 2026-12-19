@@ -8,7 +8,8 @@
       "developmentClient": true,
       "distribution": "internal",
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://vsykapp-dep-production.up.railway.app"
+        "EXPO_PUBLIC_API_URL": "https://vsykapp-dep-production.up.railway.app",
+        "EXPO_PUBLIC_ONLINE_PAYMENTS": "false"
       }
     },
     "preview": {
@@ -22,7 +23,8 @@
       "env": {
         "EXPO_PUBLIC_SUPABASE_URL": "https://rmbyjndeaqaupgndhotl.supabase.co",
         "EXPO_PUBLIC_SUPABASE_ANON_KEY": "sb_publishable_6iofTco4NnAzYShwOyzEvA_7wDbooCh",
-        "EXPO_PUBLIC_API_URL": "https://vsykapp-dep-production.up.railway.app"
+        "EXPO_PUBLIC_API_URL": "https://vsykapp-dep-production.up.railway.app",
+        "EXPO_PUBLIC_ONLINE_PAYMENTS": "false"
       }
     },
     "apk": {
@@ -30,7 +32,8 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://vsykapp-dep-production.up.railway.app"
+        "EXPO_PUBLIC_API_URL": "https://vsykapp-dep-production.up.railway.app",
+        "EXPO_PUBLIC_ONLINE_PAYMENTS": "false"
       }
     },
     "production": {
@@ -44,7 +47,8 @@
       "env": {
         "EXPO_PUBLIC_SUPABASE_URL": "https://rmbyjndeaqaupgndhotl.supabase.co",
         "EXPO_PUBLIC_SUPABASE_ANON_KEY": "sb_publishable_6iofTco4NnAzYShwOyzEvA_7wDbooCh",
-        "EXPO_PUBLIC_API_URL": "https://vsykapp-dep-production.up.railway.app"
+        "EXPO_PUBLIC_API_URL": "https://vsykapp-dep-production.up.railway.app",
+        "EXPO_PUBLIC_ONLINE_PAYMENTS": "false"
       }
     }
   },

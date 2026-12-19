@@ -4,7 +4,7 @@ import { supabase } from '../../../lib/supabase';
 import { formatPaise } from '../../../lib/hooks/useDashboard';
 import {
   View, ScrollView, TouchableOpacity,
-  StyleSheet, Alert, ActivityIndicator, Platform, Modal, TextInput, KeyboardAvoidingView, RefreshControl,
+  StyleSheet, Alert, ActivityIndicator, NativeModules, Modal, TextInput, KeyboardAvoidingView, RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LocalizedText as Text } from '../../../components/LocalizedText';
@@ -13,8 +13,10 @@ import Svg, { Path, Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { Colors, Shadows } from '../../../lib/constants';
 import { useMemberSession } from '../../../lib/MemberSessionContext';
-import { apiPostAuthed } from '../../../lib/api';
-import { dedupeAuctionCycles, getCycleDueAmount, getCashCycleDueAmount } from '../../../lib/chitPayments';
+import { ApiError, apiPostAuthed } from '../../../lib/api';
+import { ErrorState } from '../../../components/ErrorState';
+import { ONLINE_PAYMENTS_ENABLED, openSupport } from '../../../lib/support';
+import { dedupeAuctionCycles, getCycleDueAmount, roundCashPaise, toDateString } from '../../../lib/chitPayments';
 import { isMemberAuctionWinner, WINNER_HIGHLIGHT } from '../../../lib/auctionWinner';
 import type { AuctionPrizeSettlement } from '../../../components/admin/customers/types';
 import { MemberPrizePayoutDetailsModal } from '../../../components/member/MemberPrizePayoutDetailsModal';
@@ -27,6 +29,7 @@ type PaymentRow = {
   month_number: number;
   due_date: string;
   amount: number;
+  paid_amount?: number;
   paid: boolean;
   paid_at: string | null;
   dividend_amount?: number;
@@ -70,8 +73,10 @@ type ChitDetailData = {
 
 /** Auto-generate and save payment schedule rows if they don't exist yet */
 async function ensurePaymentSchedules(membershipId: string, group: ChitDetailData['chit_group']): Promise<PaymentRow[]> {
-  const { data: existing } = await supabase.from('payment_schedules')
+  const { data: existing, error: existingError } = await supabase.from('payment_schedules')
     .select('*').eq('chit_member_id', membershipId).order('month_number');
+  // A failed read is not "no schedule yet".
+  if (existingError) throw existingError;
 
   if (existing && existing.length > 0) return existing as PaymentRow[];
 
@@ -86,7 +91,7 @@ async function ensurePaymentSchedules(membershipId: string, group: ChitDetailDat
     dueDate.setDate(0); // Last day of the month
     rows.push({
       month_number: i + 1,
-      due_date: dueDate.toISOString().split('T')[0],
+      due_date: toDateString(dueDate),
       amount: group.monthly_installment,
       paid: false,
       paid_at: null,
@@ -108,11 +113,12 @@ function useChitDetail(membershipId: string, memberId: string | null) {
     queryKey: ['chit-detail', membershipId, memberId],
     queryFn: async () => {
       if (!memberId) return null;
-      const { data: m } = await supabase.from('chit_members')
+      const { data: m, error } = await supabase.from('chit_members')
         .select('id, current_month, bid_status, chit_group:chit_groups(id,name,value,duration_months,monthly_installment,status,start_date,accounting_type)')
         .eq('id', membershipId)
         .eq('customer_id', memberId)
         .maybeSingle();
+      if (error) throw error;
       if (!m) return null;
       const group = (m as any).chit_group;
       const payments = await ensurePaymentSchedules(membershipId, group);
@@ -137,48 +143,6 @@ function useGroupAuctions(groupId?: string) {
       return dedupeAuctionCycles((data ?? []) as AuctionSettlement[]) as AuctionSettlement[];
     },
     enabled: !!groupId,
-  });
-}
-
-// Hook to fetch partial payment totals per month
-function usePartialPayments(membershipId: string | undefined, auctions: AuctionSettlement[]) {
-  return useQuery<Record<number, number>>({
-    queryKey: ['partial-payments', membershipId],
-    queryFn: async () => {
-      if (!membershipId) return {};
-
-      const { data, error } = await supabase
-        .from('chit_member_transactions')
-        .select('amount, notes, auction_id')
-        .eq('chit_member_id', membershipId)
-        .eq('payment_type', 'installment')
-        .eq('status', 'completed');
-
-      if (error) throw error;
-
-      const totals: Record<number, number> = {};
-
-      // Group by month number
-      (data || []).forEach((tx: any) => {
-        // Extract month number from notes or auction mapping
-        if (tx.auction_id) {
-          const auction = auctions.find(a => a.id === tx.auction_id);
-          if (auction?.auction_number) {
-            totals[auction.auction_number] = (totals[auction.auction_number] || 0) + tx.amount;
-          }
-        } else if (tx.notes) {
-          // Parse from notes: "Month X - ..."
-          const match = tx.notes.match(/Month (\d+)/);
-          if (match) {
-            const monthNum = parseInt(match[1]);
-            totals[monthNum] = (totals[monthNum] || 0) + tx.amount;
-          }
-        }
-      });
-
-      return totals;
-    },
-    enabled: !!membershipId,
   });
 }
 
@@ -261,7 +225,8 @@ function MonthTimelineItem({
   const cashPartial = dueKnown && isUnaccountedGroup && !!cashCollection && cashCollection.amount > 0 && cashCollection.amount < payableAmount;
   const isPaid = p.paid || cashFull;
   const today = Date.now();
-  const daysLeft = Math.ceil((period.endDate.getTime() - today) / 86400000);
+  // The schedule's due date is what reminders use, so count down to the end of that day.
+  const daysLeft = Math.floor((new Date(`${p.due_date}T23:59:59`).getTime() - today) / 86400000);
   const overdue = dueKnown && daysLeft < 0 && !isPaid;
 
   // Calculate if this is a partial payment scenario
@@ -274,8 +239,9 @@ function MonthTimelineItem({
 
   // Payable only after prior auction settlement defines the installment amount
   const auctionStarted = auctionStatus === 'live' || auctionStatus === 'completed';
-  const canPay = dueKnown && (isCurrentDue || auctionStarted || overdue) && !isPaid;
-  const isUpcoming = !isPaid && !canPay;
+  const isDue = dueKnown && (isCurrentDue || auctionStarted || overdue) && !isPaid;
+  const canPay = isDue && ONLINE_PAYMENTS_ENABLED;
+  const isUpcoming = !isPaid && !isDue;
   const awaitingSettlement = !dueKnown && !isPaid;
 
   // Label shown in the action row when auction is live but not yet settled
@@ -332,13 +298,6 @@ function MonthTimelineItem({
                   ? formatPaise(remainingAmount)
                   : formatPaise(payableAmount!)}
             </Text>
-            {hasPartialPayment && (
-              <View style={ts.partialBadge}>
-                <Text style={ts.partialText}>
-                  {t('chitDetail.paidRemaining', { paid: formatPaise(effectivePartialPaid), remaining: formatPaise(remainingAmount) })}
-                </Text>
-              </View>
-            )}
             {overdue && <View style={ts.overdueBadge}><Text style={ts.overdueText}>{t('common.overdue')}</Text></View>}
             {auctionLiveLabel && (
               <View style={ts.liveBadge}><Text style={ts.liveText}>{t('auctions.liveAuction')}</Text></View>
@@ -353,6 +312,14 @@ function MonthTimelineItem({
             )}
           </View>
         </View>
+
+        {hasPartialPayment && (
+          <View style={ts.partialBadge}>
+            <Text style={ts.partialText}>
+              {t('chitDetail.paidRemaining', { paid: formatPaise(effectivePartialPaid), remaining: formatPaise(remainingAmount) })}
+            </Text>
+          </View>
+        )}
 
         {isMemberWinner && winnerPrizeAmount != null && winnerPrizeAmount > 0 && (
           <View style={ts.prizeInfoContainer}>
@@ -392,7 +359,7 @@ function MonthTimelineItem({
                 ? t('chitDetail.paidCashDetails', { date: new Date(cashCollection.recorded_at).toLocaleDateString(locale, { day: 'numeric', month: 'short' }), amount: formatPaise(cashCollection.amount) })
                 : isUnaccountedGroup
                   ? t('chitDetail.paidCash')
-                  : t('chitDetail.paidOnline')}
+                  : t('common.paid')}
             </Text>
             {(p.dividend_amount ?? 0) > 0 && (
               <View style={ts.dividendBadge}>
@@ -436,6 +403,8 @@ function MonthTimelineItem({
                 : t('chitDetail.cashStaffRecord')}
             </Text>
           </View>
+        ) : isDue && !ONLINE_PAYMENTS_ENABLED ? (
+          <Text style={ts.statusScheduled}>{t('chitDetail.payThroughStaff')}</Text>
         ) : canPay ? (
           <TouchableOpacity
             style={[
@@ -444,7 +413,7 @@ function MonthTimelineItem({
               overdue && ts.payBtnOverdue,
               paying && { opacity: 0.6 },
             ]}
-            onPress={() => onPay(p, Math.max(0, hasPartialPayment ? remainingAmount : payableAmount))}
+            onPress={() => onPay(p, remainingAmount)}
             disabled={paying}
             activeOpacity={0.85}
           >
@@ -482,11 +451,10 @@ export default function ChitDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const queryClient = useQueryClient();
   const { memberId, memberProfile } = useMemberSession();
-  const { data, isLoading, isRefetching: detailRefreshing, refetch: refetchDetail } = useChitDetail(id ?? '', memberId);
-  const { data: auctions = [], isRefetching: auctionsRefreshing, refetch: refetchAuctions } = useGroupAuctions(data?.chit_group?.id);
-  const { data: partialPaymentTotals = {}, isRefetching: paymentsRefreshing, refetch: refetchPayments } = usePartialPayments(id, auctions);
+  const { data, isLoading, error: detailError, isRefetching: detailRefreshing, refetch: refetchDetail } = useChitDetail(id ?? '', memberId);
+  const { data: auctions = [], error: auctionsError, isRefetching: auctionsRefreshing, refetch: refetchAuctions } = useGroupAuctions(data?.chit_group?.id);
   const isUnaccounted = data?.chit_group?.accounting_type === 'unaccounted';
-  const { data: cashByMonth = {}, isRefetching: cashRefreshing, refetch: refetchCash } = useCashCollections(id, isUnaccounted);
+  const { data: cashByMonth = {}, error: cashError, isRefetching: cashRefreshing, refetch: refetchCash } = useCashCollections(id, isUnaccounted);
 
   // Load prize settlements (the actual money paid out to this member as auction winner, supporting partials)
   // This powers the "Received X · Pending Y" / "Fully settled" text for the winning month.
@@ -562,7 +530,6 @@ export default function ChitDetailScreen() {
       queryClient.invalidateQueries({ queryKey: ['chit-detail', id, memberId] });
       queryClient.invalidateQueries({ queryKey: ['active-chits', memberId] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-stats', memberId] });
-      queryClient.invalidateQueries({ queryKey: ['partial-payments', id] });
       queryClient.invalidateQueries({ queryKey: ['cash-collections', id] });
     };
     const channel = supabase
@@ -575,127 +542,176 @@ export default function ChitDetailScreen() {
     return () => { supabase.removeChannel(channel); };
   }, [id, memberId, queryClient]);
 
+  const refreshAll = () => Promise.all([refetchDetail(), refetchAuctions(), refetchCash()]);
+
+  const refreshAfterPayment = () => {
+    queryClient.invalidateQueries({ queryKey: ['chit-detail', id, memberId] });
+    queryClient.invalidateQueries({ queryKey: ['active-chits', memberId] });
+    queryClient.invalidateQueries({ queryKey: ['dashboard-stats', memberId] });
+    queryClient.invalidateQueries({ queryKey: ['member-group-history', memberId] });
+    queryClient.invalidateQueries({ queryKey: ['group-history', id, memberId] });
+  };
+
   // ── Razorpay Payment ─────────────────────────────────────────
-  const handlePayment = async (payment: PaymentRow, payableAmount: number, payAmount: number) => {
-    if (!memberProfile) return;
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+  // Payment state is written ONLY by the backend after Razorpay verification
+  // (see Backend/src/payments/payments.ts). The client refreshes its cached
+  // views once the server confirms the recorded payment.
+  type PaymentResult = {
+    verified?: boolean; fullyPaid?: boolean; remaining?: number;
+    appliedAmount?: number; pending?: boolean; nothingToRecover?: boolean; error?: string;
+  };
 
-    const amountInPaise = payAmount || payableAmount || payment.amount;
-    const group = data?.chit_group;
+  const showPaymentRecorded = (payment: PaymentRow, result: PaymentResult) => {
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    refreshAfterPayment();
+    if (result.fullyPaid) {
+      Alert.alert(t('chitDetail.paymentSuccessful'), t('chitDetail.monthFullyPaid', { month: payment.month_number }));
+    } else {
+      Alert.alert(t('chitDetail.partialRecorded'), t('chitDetail.partialRecordedMessage', {
+        amount: formatPaise(result.appliedAmount ?? 0), remaining: formatPaise(result.remaining ?? 0),
+      }));
+    }
+  };
 
-    // Payment state is written ONLY by the backend after Razorpay verification
-    // (see Backend/src/payments/payments.ts). The client just refreshes its
-    // cached views once the server confirms the recorded payment.
-    const refreshAfterPayment = () => {
-      queryClient.invalidateQueries({ queryKey: ['chit-detail', id, memberId] });
-      queryClient.invalidateQueries({ queryKey: ['active-chits', memberId] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard-stats', memberId] });
-      queryClient.invalidateQueries({ queryKey: ['partial-payments', id] });
-    };
+  // Money may have left the customer's account but we could not confirm it.
+  // Never call that "failed": they would pay again.
+  const showPaymentUnconfirmed = (payment: PaymentRow, message?: string) => {
+    refreshAfterPayment();
+    Alert.alert(t('chitDetail.confirmingTitle'), message || t('chitDetail.confirmingHelp'), [
+      { text: t('common.ok'), style: 'cancel' },
+      { text: t('chitDetail.checkStatus'), onPress: () => { void checkPaymentStatus(payment); } },
+    ]);
+  };
+
+  const checkPaymentStatus = async (payment: PaymentRow) => {
     setPayingId(payment.id);
     try {
-      // Try native Razorpay first, only if the native module is actually linked
-      let RazorpayCheckout: any = null;
-      if (require('react-native').NativeModules.RNRazorpayCheckout) {
-        try {
-          RazorpayCheckout = require('react-native-razorpay').default;
-        } catch (e) { console.log('Razorpay require failed:', e); }
-      }
-
-      if (RazorpayCheckout && RazorpayCheckout.open) {
-        let orderId: string | undefined;
-        let keyId = '';
-        let orderAmount = 0;
-
-        try {
-          // Server derives the real remaining from paid_amount and binds the
-          // order to this schedule + the authenticated customer. `amount` is a
-          // requested partial; the server clamps it to the remaining balance.
-          const order = await apiPostAuthed<{ id: string; keyId: string; amount: number }>('/api/payments/razorpay/order', {
-            paymentScheduleId: payment.id,
-            amount: amountInPaise,
-          });
-          orderId = order.id;
-          keyId = order.keyId;
-          orderAmount = Number(order.amount || 0);
-          if (!orderId || !keyId || !Number.isSafeInteger(orderAmount) || orderAmount <= 0) {
-            throw new Error('Payment server returned an invalid order.');
-          }
-        } catch (orderErr: any) {
-          Alert.alert(t('chitDetail.paymentError'), orderErr?.message || t('chitDetail.orderFailed'));
-          setPayingId(null);
-          return;
-        }
-
-        const options = {
-          description: `VSYK Chits - ${group?.name ?? 'Chit'} - Month ${payment.month_number}`,
-          currency: 'INR',
-          key: keyId,
-          order_id: orderId,
-          amount: orderAmount,
-          name: 'VSYK Chit Funds',
-          prefill: {
-            email: memberProfile.email ?? 'member@vsyk.in',
-            contact: memberProfile.phone ?? '',
-            name: memberProfile.full_name ?? '',
-          },
-          theme: { color: '#0B1C30' },
-        };
-        const paymentData = await RazorpayCheckout.open(options);
-        if (paymentData?.razorpay_order_id && paymentData?.razorpay_payment_id && paymentData?.razorpay_signature) {
-          // The backend verifies the signature, re-fetches the payment from
-          // Razorpay, and records it. It is the ONLY writer of payment state.
-          const verify = await apiPostAuthed<{
-            verified: boolean; fullyPaid: boolean; partial: boolean; remaining: number; appliedAmount: number;
-          }>('/api/payments/razorpay/verify', {
-            orderId: paymentData.razorpay_order_id,
-            paymentId: paymentData.razorpay_payment_id,
-            signature: paymentData.razorpay_signature,
-          });
-          if (!verify.verified) {
-            Alert.alert(t('chitDetail.verificationFailed'), t('common.tryAgain'));
-            setPayingId(null);
-            return;
-          }
-          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-          if (verify.fullyPaid) {
-            Alert.alert(t('chitDetail.paymentSuccessful'), t('chitDetail.monthFullyPaid', { month: payment.month_number }));
-          } else {
-            Alert.alert(t('chitDetail.partialRecorded'), t('chitDetail.partialRecordedMessage', { amount: formatPaise(verify.appliedAmount), remaining: formatPaise(verify.remaining) }));
-          }
-          refreshAfterPayment();
-        }
-      } else {
-        // No native Razorpay (e.g. Expo Go): payments require a dev/prod build.
-        // We intentionally do NOT simulate/mark payments — payment state can
-        // only come from a verified Razorpay transaction.
+      const result = await apiPostAuthed<PaymentResult>('/api/payments/razorpay/recover', { paymentScheduleId: payment.id });
+      if (result.verified) showPaymentRecorded(payment, result);
+      else if (result.pending) showPaymentUnconfirmed(payment, result.error);
+      else {
+        refreshAfterPayment();
         Alert.alert(
-          t('chitDetail.paymentUnavailable'),
-          t('chitDetail.paymentUnavailableHelp'),
+          result.fullyPaid ? t('chitDetail.paymentSuccessful') : t('chitDetail.noPaymentFound'),
+          result.fullyPaid
+            ? t('chitDetail.monthFullyPaid', { month: payment.month_number })
+            : t('chitDetail.noPaymentFoundHelp', { remaining: formatPaise(result.remaining ?? 0) }),
         );
-        setPayingId(null);
+      }
+    } catch (error: any) {
+      showPaymentProblem(payment, error);
+    } finally {
+      setPayingId(null);
+    }
+  };
+
+  const showPaymentProblem = (payment: PaymentRow, error: any) => {
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    if (error instanceof ApiError && error.data?.reconciliationRequired) {
+      Alert.alert(t('chitDetail.confirmingTitle'), error.message, [
+        { text: t('common.ok'), style: 'cancel' },
+        { text: t('login.contactSupport'), onPress: () => { openSupport().catch(() => Alert.alert(t('login.contactSupport'), t('errors.supportUnavailable'))); } },
+      ]);
+      return;
+    }
+    showPaymentUnconfirmed(payment, error instanceof ApiError && error.status >= 400 && error.status < 500 ? error.message : undefined);
+  };
+
+  const handlePayment = async (payment: PaymentRow, amountInPaise: number) => {
+    if (payingId) return; // ignore double taps
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+
+    // Only present in a real build: not in Expo Go or on the web.
+    let RazorpayCheckout: any = null;
+    if (NativeModules.RNRazorpayCheckout) {
+      try {
+        RazorpayCheckout = require('react-native-razorpay').default;
+      } catch (e) { console.warn('Razorpay is not available:', e); }
+    }
+    if (!RazorpayCheckout?.open) {
+      Alert.alert(t('chitDetail.paymentUnavailable'), t('chitDetail.paymentUnavailableHelp'));
+      return;
+    }
+
+    setPayingId(payment.id);
+    try {
+      // 1. The server works out the real balance and ties the order to this
+      // instalment. It also notices if an earlier attempt already went through.
+      let order: { id: string; keyId: string; amount: number; alreadyPaid?: boolean } & PaymentResult;
+      try {
+        order = await apiPostAuthed('/api/payments/razorpay/order', { paymentScheduleId: payment.id, amount: amountInPaise });
+      } catch (error: any) {
+        if (error instanceof ApiError && error.data?.reconciliationRequired) showPaymentProblem(payment, error);
+        else Alert.alert(t('chitDetail.orderFailed'), error?.message || t('common.tryAgain'));
         return;
       }
-    } catch (e: any) {
-      if (e?.code !== 'PAYMENT_CANCELLED') {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-        Alert.alert(t('chitDetail.paymentFailed'), e?.description ?? e?.message ?? t('common.somethingWentWrong'));
+      if (order.alreadyPaid) {
+        showPaymentRecorded(payment, order);
+        return;
+      }
+      if (order.pending) {
+        showPaymentUnconfirmed(payment, order.error);
+        return;
+      }
+      if (!order.id || !order.keyId || !Number.isSafeInteger(Number(order.amount)) || Number(order.amount) <= 0) {
+        Alert.alert(t('chitDetail.orderFailed'), t('common.tryAgain'));
+        return;
+      }
+
+      // 2. Checkout.
+      let receipt: { razorpay_order_id?: string; razorpay_payment_id?: string; razorpay_signature?: string };
+      try {
+        receipt = await RazorpayCheckout.open({
+          description: `${data?.chit_group?.name ?? 'Chit'} - Month ${payment.month_number}`,
+          currency: 'INR',
+          key: order.keyId,
+          order_id: order.id,
+          amount: Number(order.amount),
+          name: 'VSYK Chits',
+          prefill: {
+            ...(memberProfile?.email ? { email: memberProfile.email } : {}),
+            contact: memberProfile?.phone ?? '',
+            name: memberProfile?.full_name ?? '',
+          },
+          theme: { color: '#0B1C30' },
+        });
+      } catch (checkoutError) {
+        // Closed, declined or lost signal. UPI money can still have moved, so
+        // ask the server before telling the customer anything.
+        console.warn('Checkout ended without a receipt:', (checkoutError as any)?.code);
+        try {
+          const result = await apiPostAuthed<PaymentResult>('/api/payments/razorpay/recover', { paymentScheduleId: payment.id });
+          if (result.verified) showPaymentRecorded(payment, result);
+          else if (result.pending) showPaymentUnconfirmed(payment, result.error);
+          else Alert.alert(t('chitDetail.notCompleted'), t('chitDetail.notCompletedHelp'));
+        } catch (recoverError: any) {
+          showPaymentProblem(payment, recoverError);
+        }
+        return;
+      }
+
+      // 3. The backend verifies the signature, re-reads the payment from
+      // Razorpay and records it. It is the ONLY writer of payment state.
+      try {
+        const result = await apiPostAuthed<PaymentResult>('/api/payments/razorpay/verify', {
+          orderId: receipt.razorpay_order_id,
+          paymentId: receipt.razorpay_payment_id,
+          signature: receipt.razorpay_signature,
+        });
+        if (result.verified) showPaymentRecorded(payment, result);
+        else showPaymentUnconfirmed(payment, result.error);
+      } catch (error: any) {
+        showPaymentProblem(payment, error);
       }
     } finally {
       setPayingId(null);
     }
   };
 
-  const openPaySheet = (payment: PaymentRow, payableAmount: number) => {
+  /** @param balance what is still owed for the month, after part payments */
+  const openPaySheet = (payment: PaymentRow, balance: number) => {
     setSelectedPayment(payment);
-    setSelectedPayable(payableAmount);
-
-    // Check if there's already a partial payment for this month
-    const existingPartialPaid = partialPaymentTotals[payment.month_number] || 0;
-    const remainingDue = existingPartialPaid > 0 ? Math.max(0, payableAmount - existingPartialPaid) : payableAmount;
-
-    // If there's partial payment, default to full (which is now the remaining amount)
-    // Otherwise, let user choose
+    setSelectedPayable(balance);
     setPayMode('full');
     setPartialAmount('');
     setPaySheetVisible(true);
@@ -703,20 +719,18 @@ export default function ChitDetailScreen() {
 
   const submitPay = async () => {
     if (!selectedPayment) return;
-    const payableAmount = selectedPayable || selectedPayment.amount;
-    let payAmount = payableAmount;
+    let payAmount = selectedPayable;
 
     if (payMode === 'partial') {
-      const parsed = Number(partialAmount);
-      if (!parsed || parsed <= 0) {
-        Alert.alert(t('errors.invalidAmount'), t('chitDetail.invalidPartial'));
+      payAmount = Math.round(Number(partialAmount) * 100);
+      if (!Number.isSafeInteger(payAmount) || payAmount < 100 || payAmount > selectedPayable) {
+        Alert.alert(t('errors.invalidAmount'), t('chitDetail.invalidPartial', { amount: formatPaise(selectedPayable) }));
         return;
       }
-      payAmount = Math.min(parsed * 100, payableAmount);
     }
 
     setPaySheetVisible(false);
-    await handlePayment(selectedPayment, payableAmount, payAmount);
+    await handlePayment(selectedPayment, payAmount);
   };
 
   if (isLoading) {
@@ -726,9 +740,10 @@ export default function ChitDetailScreen() {
       </SafeAreaView>
     );
   }
-  if (!data) {
+  const loadError = detailError || auctionsError || cashError;
+  if (!data || loadError) {
     return (
-      <SafeAreaView style={s.safe}>
+      <SafeAreaView style={s.safe} edges={['top']}>
         <View style={s.appBar}>
           <TouchableOpacity onPress={handleBack} style={s.backBtn} accessibilityRole="button" accessibilityLabel={t('common.backToChits')}>
             <Svg width={24} height={24} viewBox="0 0 24 24" fill={Colors.primary}>
@@ -738,9 +753,13 @@ export default function ChitDetailScreen() {
           <Text style={s.appBarTitle}>{t('chitDetail.title')}</Text>
           <View style={{ width: 40 }} />
         </View>
-        <Text style={{ textAlign: 'center', marginTop: 80, color: '#94A3B8', fontFamily: 'Inter_400Regular' }}>
-          {t('chitDetail.notFound')}
-        </Text>
+        {loadError
+          ? <ErrorState onRetry={() => { void refreshAll(); }} retrying={detailRefreshing || auctionsRefreshing || cashRefreshing} />
+          : (
+            <Text style={{ textAlign: 'center', marginTop: 80, color: '#64748B', fontFamily: 'Inter_400Regular' }}>
+              {t('chitDetail.notFound')}
+            </Text>
+          )}
       </SafeAreaView>
     );
   }
@@ -754,11 +773,17 @@ export default function ChitDetailScreen() {
     if (a.auction_number) settlementByMonth.set(a.auction_number, a);
   });
 
-  const getPayable = (p: PaymentRow) => {
-    const defaultInstallment = group?.monthly_installment || 0;
-    const auctionList = Array.from(settlementByMonth.values());
-    return (isUnaccounted ? getCashCycleDueAmount : getCycleDueAmount)(p.month_number, defaultInstallment, auctionList);
+  // An amount is payable once the month's auction is settled (month 1 is
+  // payable from the start). The figure itself is this member's own schedule:
+  // the server charges exactly that, and it already allows for half tickets.
+  const getPayable = (p: PaymentRow): number | null => {
+    const known = getCycleDueAmount(p.month_number, group.monthly_installment, Array.from(settlementByMonth.values())) != null;
+    if (!known) return null;
+    return isUnaccounted ? roundCashPaise(Number(p.amount)) : Number(p.amount);
   };
+  const paidSoFar = (p: PaymentRow) => (isUnaccounted
+    ? cashByMonth[p.month_number]?.amount ?? 0
+    : Number(p.paid_amount ?? (p.paid ? p.amount : 0)));
 
   // First unpaid month — for unaccounted, a month is covered when cash paid >= payable amount.
   const isCovered = (p: PaymentRow) => {
@@ -773,23 +798,10 @@ export default function ChitDetailScreen() {
   };
   const firstUnpaid = payments.find(p => !isCovered(p));
 
-  const totalPaid = payments.reduce((sum, p) => {
-    if (isUnaccounted) {
-      const cc = cashByMonth[p.month_number];
-      return cc ? sum + cc.amount : sum;
-    }
-    return p.paid ? sum + p.amount : sum;
-  }, 0);
-
+  const totalPaid = payments.reduce((sum, p) => sum + paidSoFar(p), 0);
   const totalDue = payments.reduce((sum, p) => {
-    if (isCovered(p)) return sum;
     const payable = getPayable(p);
-    if (payable == null) return sum;
-    if (isUnaccounted) {
-      const paidForMonth = cashByMonth[p.month_number]?.amount ?? 0;
-      return sum + Math.max(0, payable - paidForMonth);
-    }
-    return sum + payable;
+    return payable == null || isCovered(p) ? sum : sum + Math.max(0, payable - paidSoFar(p));
   }, 0);
 
   const paidCount = payments.filter(isCovered).length;
@@ -816,8 +828,8 @@ export default function ChitDetailScreen() {
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
-            refreshing={detailRefreshing || auctionsRefreshing || paymentsRefreshing || cashRefreshing}
-            onRefresh={() => { void Promise.all([refetchDetail(), refetchAuctions(), refetchPayments(), refetchCash()]); }}
+            refreshing={detailRefreshing || auctionsRefreshing || cashRefreshing}
+            onRefresh={() => { void refreshAll(); }}
             tintColor={Colors.primary}
           />
         }
@@ -885,7 +897,7 @@ export default function ChitDetailScreen() {
           ) : (
             payments.map((p, idx) => {
               const auction = settlementByMonth.get(p.month_number);
-              const partialPaid = partialPaymentTotals[p.month_number] || 0;
+              const partialPaid = isUnaccounted ? 0 : paidSoFar(p);
               const cashCollection = cashByMonth[p.month_number];
               const membershipId = data?.id ?? null;
               const memberWonThisMonth = isMemberAuctionWinner(auction, membershipId);
@@ -920,8 +932,7 @@ export default function ChitDetailScreen() {
 
       <Modal visible={paySheetVisible} transparent animationType="fade" onRequestClose={() => setPaySheetVisible(false)}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          keyboardVerticalOffset={Platform.OS === 'ios' ? 80 : 0}
+          behavior="padding"
           style={s.payOverlay}
         >
           <ScrollView
@@ -930,37 +941,15 @@ export default function ChitDetailScreen() {
           >
             <View style={s.paySheet}>
               <Text style={s.payTitle}>{t('chitDetail.payInstallment')}</Text>
-              {(() => {
-                const existingPartialPaid = selectedPayment ? (partialPaymentTotals[selectedPayment.month_number] || 0) : 0;
-                const totalDueOriginal = selectedPayable || 0;
-                const remainingDue = existingPartialPaid > 0 ? Math.max(0, totalDueOriginal - existingPartialPaid) : totalDueOriginal;
-
-                return (
-                  <>
-                    <Text style={s.paySub}>
-                      {t('common.monthNumber', { month: selectedPayment?.month_number ?? '-' })}
-                      {existingPartialPaid > 0 ? (
-                        <Text style={{ color: '#F59E0B' }}>{t('chitDetail.alreadyPaid', { amount: formatPaise(existingPartialPaid) })}</Text>
-                      ) : null}
-                    </Text>
-                    {existingPartialPaid > 0 && (
-                      <View style={{ backgroundColor: '#FEF3C7', padding: 12, borderRadius: 10, marginTop: 8 }}>
-                        <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 12, color: '#92400E' }}>
-                          {t('chitDetail.originalDue', { amount: formatPaise(totalDueOriginal) })}
-                        </Text>
-                        <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 12, color: '#92400E', marginTop: 2 }}>
-                          {t('common.remainingAmount', { amount: formatPaise(remainingDue) })}
-                        </Text>
-                      </View>
-                    )}
-                    {!existingPartialPaid && (
-                      <Text style={[s.paySub, { marginTop: -8 }]}>
-                        {t('chitDetail.dueAmount', { amount: formatPaise(totalDueOriginal) })}
-                      </Text>
-                    )}
-                  </>
-                );
-              })()}
+              <Text style={s.paySub}>
+                {t('common.monthNumber', { month: selectedPayment?.month_number ?? '-' })}
+                {selectedPayment && paidSoFar(selectedPayment) > 0 ? (
+                  <Text style={{ color: '#B45309' }}>{t('chitDetail.alreadyPaid', { amount: formatPaise(paidSoFar(selectedPayment)) })}</Text>
+                ) : null}
+              </Text>
+              <Text style={[s.paySub, { marginTop: -8 }]}>
+                {t('chitDetail.dueAmount', { amount: formatPaise(selectedPayable) })}
+              </Text>
 
               <View style={s.payModeRow}>
                 <TouchableOpacity
@@ -982,12 +971,13 @@ export default function ChitDetailScreen() {
                   <TextInput
                     style={s.payInput}
                     placeholder={t('chitDetail.amountPlaceholder')}
-                    keyboardType="number-pad"
+                    keyboardType="decimal-pad"
+                    accessibilityLabel={t('chitDetail.amountPlaceholder')}
                     value={partialAmount}
                     onChangeText={setPartialAmount}
                   />
                   <Text style={s.payHint}>
-                    {t('chitDetail.maximumAmount', { amount: formatPaise(selectedPayment ? Math.max(0, selectedPayable - (partialPaymentTotals[selectedPayment.month_number] || 0)) : selectedPayable) })}
+                    {t('chitDetail.maximumAmount', { amount: formatPaise(selectedPayable) })}
                   </Text>
                 </View>
               )}
@@ -1065,7 +1055,7 @@ const ts = StyleSheet.create({
 
   // Full-width pay button — hard to miss
   payBtn: {
-    width: '100%', paddingVertical: 14, borderRadius: 14,
+    width: '100%', paddingVertical: 14, paddingHorizontal: 14, borderRadius: 14,
     backgroundColor: Colors.primary, alignItems: 'center',
     shadowColor: Colors.primary, shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3, shadowRadius: 10, elevation: 6,
@@ -1073,7 +1063,7 @@ const ts = StyleSheet.create({
   payBtnOverdue: { backgroundColor: '#EF4444', shadowColor: '#EF4444' },
   payBtnLive: { backgroundColor: '#D97706', shadowColor: '#D97706' },
   payBtnDisabled: { backgroundColor: '#CBD5E1', shadowColor: '#CBD5E1' },
-  payBtnText: { fontFamily: 'Inter_700Bold', fontSize: 14, color: '#FFF', letterSpacing: 1 },
+  payBtnText: { flexShrink: 1, fontFamily: 'Inter_700Bold', fontSize: 14, color: '#FFF' },
   payBtnAmtBadge: {
     backgroundColor: 'rgba(255,255,255,0.25)', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 20,
   },
@@ -1087,8 +1077,8 @@ const ts = StyleSheet.create({
   dueText: { fontFamily: 'Inter_700Bold', fontSize: 9, color: '#92400E', letterSpacing: 0.5 },
   dividendBadge: { backgroundColor: '#DBEAFE', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
   dividendText: { fontFamily: 'Inter_500Medium', fontSize: 11, color: '#1E40AF' },
-  partialBadge: { backgroundColor: '#FEF3C7', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
-  partialText: { fontFamily: 'Inter_600SemiBold', fontSize: 10, color: '#92400E' },
+  partialBadge: { backgroundColor: '#FEF3C7', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, marginTop: 10, alignSelf: 'flex-start' },
+  partialText: { fontFamily: 'Inter_600SemiBold', fontSize: 12, color: '#92400E' },
   winnerBadge: {
     backgroundColor: WINNER_HIGHLIGHT.badgeBg,
     paddingHorizontal: 8,

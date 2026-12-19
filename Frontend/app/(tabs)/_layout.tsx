@@ -1,11 +1,13 @@
 import { Tabs, useRouter } from 'expo-router';
 import { useEffect } from 'react';
 import { ActivityIndicator, View, StyleSheet, Platform } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { Colors } from '../../lib/constants';
 import { useTranslation } from 'react-i18next';
 import { useMemberSession } from '../../lib/MemberSessionContext';
 import { LocalizedText as Text } from '../../components/LocalizedText';
+import { ErrorState } from '../../components/ErrorState';
 
 // ─── Tab Item Component ───────────────────────────────────────
 type TabIconProps = { focused: boolean; label: string; children: React.ReactNode };
@@ -54,12 +56,21 @@ const ProfileIcon = ({ c }: { c: string }) => (
 // ─── Layout ───────────────────────────────────────────────────
 export default function TabLayout() {
   const { t, i18n } = useTranslation();
-  const { memberId, isLoading } = useMemberSession();
+  const { memberId, isLoading, isOffline, retrySession } = useMemberSession();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
 
   useEffect(() => {
-    if (!isLoading && !memberId) router.replace('/(auth)/login');
-  }, [isLoading, memberId, router]);
+    if (!isLoading && !isOffline && !memberId) router.replace('/(auth)/login');
+  }, [isLoading, isOffline, memberId, router]);
+
+  if (!isLoading && isOffline && !memberId) {
+    return (
+      <View style={styles.loading}>
+        <ErrorState onRetry={() => { void retrySession(); }} message={t('errors.noConnection')} />
+      </View>
+    );
+  }
 
   if (isLoading || !memberId) {
     return (
@@ -77,7 +88,12 @@ export default function TabLayout() {
       key={langKey}
       screenOptions={{
         headerShown: false,
-        tabBarStyle: styles.tabBar,
+        // Android draws the app behind its navigation bar, so the bar must make
+        // room for it or the labels end up under the system buttons.
+        tabBarStyle: Platform.OS === 'android'
+          ? [styles.tabBar, { height: 58 + Math.max(insets.bottom, 8), paddingBottom: Math.max(insets.bottom, 8) }]
+          : styles.tabBar,
+        tabBarHideOnKeyboard: true,
         tabBarShowLabel: false,
         // Expo Router registers nested routes in this Tabs navigator too.
         // Hide every discovered route by default, then expose only the five
@@ -145,7 +161,6 @@ export default function TabLayout() {
       <Tabs.Screen name="join" options={{ href: null }} />
       <Tabs.Screen name="chit/[id]" options={{ href: null }} />
       <Tabs.Screen name="history/[id]" options={{ href: null }} />
-      <Tabs.Screen name="profile/insights" options={{ href: null }} />
       <Tabs.Screen name="profile/nominees" options={{ href: null }} />
       <Tabs.Screen name="profile/foreclosure" options={{ href: null }} />
       <Tabs.Screen name="profile/privacy-policy" options={{ href: null }} />
@@ -189,14 +204,12 @@ const styles = StyleSheet.create({
   tabItem: {
     alignItems: 'center',
     justifyContent: 'center',
-    width: 64,         // Fixed width — wide enough for "Auctions"
+    width: 72,         // Fixed width — wide enough for the Tamil labels
     gap: 3,
   },
   tabLabel: {
     fontFamily: 'Inter_600SemiBold',
-    fontSize: 9,
-    letterSpacing: 0.5,
-    textTransform: 'uppercase',
+    fontSize: 11,
     textAlign: 'center',
     includeFontPadding: false, // Android fix — removes extra padding
   },

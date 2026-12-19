@@ -18,7 +18,7 @@ import {
     generateCSVFilename,
     getCycleDueAmount,
 } from './utils';
-import { getCashCycleDueAmount } from '../../../lib/chitPayments';
+import { getCashCycleDueAmount, participationShareOf, scaleCyclesToShare } from '../../../lib/chitPayments';
 import { getMemberWonAuctionNumbers, WINNER_HIGHLIGHT } from '../../../lib/auctionWinner';
 import { shareCsvFile } from '../../../lib/csvExport';
 import { AdminColors, softElevation } from './adminStyles';
@@ -153,13 +153,16 @@ export function PaymentHistoryTab({
     );
 
     const isUnaccounted = membership.chit_groups.accounting_type === 'unaccounted';
+    const share = participationShareOf(membership);
+    const memberInstallment = Math.round(membership.chit_groups.monthly_installment * share);
+    const memberAuctions = useMemo(() => scaleCyclesToShare(groupAuctions, share), [groupAuctions, share]);
     const wonMonths = useMemo(
         () => getMemberWonAuctionNumbers(groupAuctions, membership.id),
         [groupAuctions, membership.id],
     );
 
     const paymentRows: PaymentRowData[] = useMemo(() => {
-        return schedules
+        return [...schedules]
             .sort((a, b) => a.month_number - b.month_number)
             .map((schedule) => {
                 if (isUnaccounted) {
@@ -167,8 +170,8 @@ export function PaymentHistoryTab({
                     const netPaid = cashCollection?.amount || 0;
                     const cycleDue = getCashCycleDueAmount(
                         schedule.month_number,
-                        membership.chit_groups.monthly_installment,
-                        groupAuctions,
+                        memberInstallment,
+                        memberAuctions,
                     );
                     const dueKnown = cycleDue != null;
                     const remaining = dueKnown ? Math.max(0, cycleDue - netPaid) : 0;
@@ -203,8 +206,8 @@ export function PaymentHistoryTab({
 
                 const cycleDue = getCycleDueAmount(
                     schedule.month_number,
-                    membership.chit_groups.monthly_installment,
-                    groupAuctions,
+                    memberInstallment,
+                    memberAuctions,
                 );
                 const dueKnown = cycleDue != null;
                 const monthTxs = transactions.filter(

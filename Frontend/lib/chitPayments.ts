@@ -33,6 +33,32 @@ export function dedupeAuctionCycles(auctions: AuctionCycleInfo[]): AuctionCycleI
   );
 }
 
+/** A member's slice of the group: 1 for a full ticket, 0.5 for a half ticket. */
+export function participationShareOf(member?: { participation_share?: number | string | null } | null): number {
+  const share = Number(member?.participation_share ?? 1);
+  return share > 0 ? share : 1;
+}
+
+/**
+ * Auctions store the instalment for ONE full ticket. A half ticket pays half.
+ * Run per-member screens through this before any of the due helpers below so
+ * they agree with payment_schedules, which the settlement already scales.
+ */
+export function scaleCyclesToShare<T extends AuctionCycleInfo>(auctions: T[], share: number): T[] {
+  if (share === 1) return auctions;
+  const scale = (value?: number | null) => (value == null ? value : Math.round(value * share));
+  return auctions.map((a) => ({
+    ...a,
+    final_due_amount: scale(a.final_due_amount),
+    installment_due: scale(a.installment_due),
+  }));
+}
+
+/** Local calendar date as YYYY-MM-DD. toISOString() is UTC, a day early in India. */
+export function toDateString(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
 function findSettledAuction(auctions: AuctionCycleInfo[], auctionNumber: number): AuctionCycleInfo | undefined {
   return dedupeAuctionCycles(auctions).find((a) => a.auction_number === auctionNumber);
 }
@@ -175,147 +201,6 @@ export function getFullyCollectedMonths(
 export const getUnaccountedCycleDueAmount = getCycleDueAmount;
 
 /**
- * @deprecated Settlement writes now go through the authenticated backend and
- * public.apply_auction_settlement so auction + schedule changes are atomic.
- * Robustly applies (or creates) the post-auction settlement amounts on payment_schedules
- * for every member in the group for the given auction cycle (month_number = auction_number).
- * - Updates existing schedule rows.
- * - Inserts missing schedule rows (for members added before settlement or late-created schedules).
- * This ensures "payment dues" on admin customer views, collection modals, and customer chit screens
- * reflect the correct post-dividend installment for the cycle.
- */
-export async function applyAuctionSettlementToSchedules(
-  supabaseClient: { from: (table: string) => any },
-  chitGroupId: string,
-  auctionNumber: number,
-  finalDuePaise: number,
-  dividendPaise: number,
-): Promise<{ updated: number; inserted: number; skipped: number; errors: string[] }> {
-  const result = { updated: 0, inserted: 0, skipped: 0, errors: [] as string[] };
-
-  if (!chitGroupId || auctionNumber == null || auctionNumber < 1) {
-    result.errors.push('Invalid group or auction number');
-    return result;
-  }
-
-  try {
-    // Fetch current members (with shares)
-    const { data: members, error: membersErr } = await supabaseClient
-      .from('chit_members')
-      .select('id, participation_share')
-      .eq('chit_group_id', chitGroupId);
-
-    if (membersErr) {
-      result.errors.push(`Failed to load members: ${membersErr.message}`);
-      return result;
-    }
-
-    if (!members || members.length === 0) {
-      result.skipped = 0;
-      return result;
-    }
-
-    // Due date for a settled cycle is one week from the FIRST time settlement
-    // is applied — computed fresh only for brand-new schedule rows. Re-running
-    // settlement (double-click, admin reopening the modal to correct a bid)
-    // must NOT push the due date further out each time, so an existing row's
-    // due_date is never recomputed/overwritten here.
-    const settled = new Date();
-    settled.setDate(settled.getDate() + 7);
-    const dueDateForNewRow = settled.toISOString().split('T')[0];
-
-    for (const m of members as Array<{ id: string; participation_share?: number | null }>) {
-      const share = Number(m.participation_share || 1);
-      const targetAmount = Math.max(0, Math.round(finalDuePaise * share));
-      const targetDividend = Math.max(0, Math.round(dividendPaise * share));
-
-      try {
-        // Check if a schedule row already exists for this member + month
-        const { data: existing } = await supabaseClient
-          .from('payment_schedules')
-          .select('id, amount, dividend_amount, due_date')
-          .eq('chit_member_id', m.id)
-          .eq('month_number', auctionNumber)
-          .maybeSingle();
-
-        if (existing?.id) {
-          // Update only if different (avoid unnecessary writes). due_date is
-          // intentionally excluded — it is set once, at row creation, and
-          // never shifted by a re-run of settlement.
-          const needsUpdate =
-            Number(existing.amount || 0) !== targetAmount ||
-            Number(existing.dividend_amount || 0) !== targetDividend;
-
-          if (needsUpdate) {
-            const { error: upErr } = await supabaseClient
-              .from('payment_schedules')
-              .update({
-                amount: targetAmount,
-                dividend_amount: targetDividend,
-              })
-              .eq('id', existing.id);
-
-            if (upErr) {
-              result.errors.push(`Update failed for member ${m.id}: ${upErr.message}`);
-            } else {
-              result.updated += 1;
-            }
-          } else {
-            result.skipped += 1;
-          }
-        } else {
-          // Insert a full schedule row for this cycle (use settled amounts)
-          const insertRow: any = {
-            chit_member_id: m.id,
-            month_number: auctionNumber,
-            due_date: dueDateForNewRow,
-            amount: targetAmount,
-            paid: false,
-            paid_at: null,
-            dividend_amount: targetDividend,
-          };
-
-          const { error: insErr } = await supabaseClient
-            .from('payment_schedules')
-            .insert([insertRow]);
-
-          if (insErr) {
-            // If unique violation (race or constraint added later), try update path once
-            if (insErr.code === '23505') {
-              const { data: recheck } = await supabaseClient
-                .from('payment_schedules')
-                .select('id')
-                .eq('chit_member_id', m.id)
-                .eq('month_number', auctionNumber)
-                .maybeSingle();
-              if (recheck?.id) {
-                await supabaseClient
-                  .from('payment_schedules')
-                  .update({ amount: targetAmount, dividend_amount: targetDividend })
-                  .eq('id', recheck.id);
-                result.updated += 1;
-              } else {
-                result.errors.push(`Insert conflict (no row) for member ${m.id}`);
-              }
-            } else {
-              result.errors.push(`Insert failed for member ${m.id}: ${insErr.message}`);
-            }
-          } else {
-            result.inserted += 1;
-          }
-        }
-      } catch (perMemberErr: any) {
-        result.errors.push(`Member ${m.id} error: ${perMemberErr?.message || perMemberErr}`);
-      }
-    }
-  } catch (outerErr: any) {
-    result.errors.push(`Settlement apply failed: ${outerErr?.message || outerErr}`);
-  }
-
-  return result;
-}
-
-/**
  * Ensure base payment_schedules rows exist for a newly added member (all cycles).
  * Uses base monthly_installment (pre-settlement). Settlements for past cycles
  * are backfilled by the backend's atomic auction settlement endpoint.
@@ -324,6 +209,7 @@ export async function ensureBaseSchedulesForMember(
   supabaseClient: { from: (table: string) => any },
   membershipId: string,
   group: { start_date?: string | null; monthly_installment?: number | null; duration_months?: number | null },
+  share = 1,
 ): Promise<number> {
   if (!membershipId || !group) return 0;
 
@@ -337,7 +223,7 @@ export async function ensureBaseSchedulesForMember(
   const duration = Number(group.duration_months || 0);
   if (duration <= 0) return 0;
 
-  const baseAmount = Number(group.monthly_installment || 0);
+  const baseAmount = Math.round(Number(group.monthly_installment || 0) * share);
   const start = group.start_date ? new Date(group.start_date) : new Date();
   start.setDate(1);
 
@@ -350,7 +236,7 @@ export async function ensureBaseSchedulesForMember(
     rows.push({
       chit_member_id: membershipId,
       month_number: monthNum,
-      due_date: due.toISOString().split('T')[0],
+      due_date: toDateString(due),
       amount: baseAmount,
       paid: false,
       paid_at: null,

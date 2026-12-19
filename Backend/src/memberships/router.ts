@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { getAuthedCustomerId } from '../middleware/memberAuth';
 import { notifyGroupEnrolment, type SendOutcome } from '../whatsapp/proactiveNotifications';
 
 let _admin: SupabaseClient | null = null;
@@ -10,17 +11,6 @@ function getAdmin(): SupabaseClient | null {
   if (!url || !key) return null;
   _admin = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
   return _admin;
-}
-
-async function getAuthedCustomerId(req: Request): Promise<string | null> {
-  const admin = getAdmin();
-  if (!admin) return null;
-  const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
-  if (!token) return null;
-  const { data, error } = await admin.auth.getUser(token);
-  if (error || !data.user) return null;
-  return (data.user.user_metadata as any)?.customer_id || null;
 }
 
 function notificationMessage(outcome: SendOutcome): string {
@@ -37,7 +27,7 @@ membershipsRouter.post('/join', async (req: Request, res: Response) => {
   const admin = getAdmin();
   if (!admin) return res.status(503).json({ error: 'Membership service is not configured.' });
 
-  const customerId = await getAuthedCustomerId(req);
+  const customerId = await getAuthedCustomerId(admin, req);
   if (!customerId) return res.status(401).json({ error: 'Authentication required.' });
 
   const groupId = typeof req.body?.groupId === 'string' ? req.body.groupId.trim() : '';

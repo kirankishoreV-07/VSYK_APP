@@ -1,14 +1,19 @@
-import { useEffect, useRef } from 'react';
-import { View, Text, Animated, Easing, StyleSheet } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { View, Animated, Easing, StyleSheet, TouchableOpacity } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { useTranslation } from 'react-i18next';
+import { LocalizedText as Text } from '../components/LocalizedText';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { Colors, Shadows } from '../lib/constants';
-import Svg, { Path } from 'react-native-svg';
-import { supabase } from '../lib/supabase';
+import { readStoredSession, supabase } from '../lib/supabase';
 
 export default function SplashScreen() {
   const router = useRouter();
+  const { t } = useTranslation();
+  const [offline, setOffline] = useState(false);
+  const active = useRef(true);
   const spinAnim = useRef(new Animated.Value(0)).current;
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const scaleAnim = useRef(new Animated.Value(0.8)).current;
@@ -40,37 +45,55 @@ export default function SplashScreen() {
       }),
     ]).start();
 
-    // Restore authenticated users to the correct role-specific home instead
-    // of sending every cold start back through onboarding.
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (cancelled) return;
-      if (!session) {
-        router.replace('/(auth)/onboarding');
-        return;
-      }
+  }, []);
 
-      const customerId = (session.user.user_metadata as any)?.customer_id;
-      if (customerId) {
-        router.replace('/(tabs)');
-        return;
-      }
+  // Restore authenticated users to the correct role-specific home instead
+  // of sending every cold start back through onboarding.
+  const enterApp = useCallback(async () => {
+    setOffline(false);
+    const stored = await readStoredSession();
+    if (!active.current) return;
+    if (stored.status === 'offline') {
+      setOffline(true);
+      return;
+    }
+    if (stored.status === 'none') {
+      router.replace('/(auth)/onboarding');
+      return;
+    }
 
-      const { data: admin } = await supabase
-        .from('admin_users')
-        .select('id')
-        .eq('id', session.user.id)
-        .maybeSingle();
-      if (cancelled) return;
-      router.replace(admin ? '/(admin)/dashboard' : '/(auth)/login');
-    }, 3000);
+    if ((stored.session.user.user_metadata as any)?.customer_id) {
+      router.replace('/(tabs)');
+      return;
+    }
 
+    const { data: admin, error } = await supabase
+      .from('admin_users')
+      .select('id')
+      .eq('id', stored.session.user.id)
+      .maybeSingle();
+    if (!active.current) return;
+    if (error) setOffline(true);
+    else router.replace(admin ? '/(admin)/dashboard' : '/(auth)/login');
+  }, [router]);
+
+  useEffect(() => {
+    active.current = true;
+    const timer = setTimeout(() => { void enterApp(); }, 1500);
     return () => {
-      cancelled = true;
+      active.current = false;
       clearTimeout(timer);
     };
-  }, []);
+  }, [enterApp]);
+
+  // Supabase keeps trying in the background; carry on as soon as it gets through.
+  useEffect(() => {
+    if (!offline) return;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'TOKEN_REFRESHED') setTimeout(() => { void enterApp(); }, 0);
+    });
+    return () => subscription.unsubscribe();
+  }, [offline, enterApp]);
 
   const spinInterpolation = spinAnim.interpolate({
     inputRange: [0, 1],
@@ -84,6 +107,7 @@ export default function SplashScreen() {
       end={{ x: 0.9, y: 0.9 }}
       style={styles.container}
     >
+      <StatusBar style="light" />
       {/* Abstract light beams to match the screenshot background */}
       <View style={[styles.beam, { top: '-10%', left: '-20%', transform: [{ rotate: '45deg' }] }]} />
       <View style={[styles.beam, { bottom: '-20%', right: '-10%', transform: [{ rotate: '45deg' }], width: 300 }]} />
@@ -114,21 +138,22 @@ export default function SplashScreen() {
 
       {/* Bottom Section */}
       <View style={styles.bottomSection}>
-        {/* Spinner matching screenshot's simple ring */}
-        <Animated.View
-          style={[
-            styles.spinner,
-            { transform: [{ rotate: spinInterpolation }] },
-          ]}
-        />
-
-        {/* Secure Banking Grade */}
-        <View style={styles.secureRow}>
-          <Svg width={12} height={12} viewBox="0 0 24 24" fill="#FFFFFF">
-            <Path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z" />
-          </Svg>
-          <Text style={styles.secureText}>SECURE BANKING GRADE</Text>
-        </View>
+        {offline ? (
+          <View style={styles.offline}>
+            <Text style={styles.offlineText}>{t('errors.noConnection')}</Text>
+            <TouchableOpacity style={styles.retryBtn} onPress={() => { void enterApp(); }} accessibilityRole="button">
+              <Text style={styles.retryText}>{t('common.retry')}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          /* Spinner matching screenshot's simple ring */
+          <Animated.View
+            style={[
+              styles.spinner,
+              { transform: [{ rotate: spinInterpolation }] },
+            ]}
+          />
+        )}
       </View>
     </LinearGradient>
   );
@@ -181,6 +206,8 @@ const styles = StyleSheet.create({
   bottomSection: {
     position: 'absolute',
     bottom: 60,
+    left: 0,
+    right: 0,
     alignItems: 'center',
     gap: 24,
   },
@@ -192,17 +219,11 @@ const styles = StyleSheet.create({
     borderTopColor: '#FFFFFF',
     borderRadius: 14,
   },
-  secureRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    opacity: 0.8,
+  offline: { alignItems: 'center', gap: 14, paddingHorizontal: 32 },
+  offlineText: { fontFamily: 'Inter_500Medium', fontSize: 15, lineHeight: 22, color: '#FFFFFF', textAlign: 'center' },
+  retryBtn: {
+    minHeight: 48, minWidth: 160, borderRadius: 14, backgroundColor: '#FFFFFF',
+    alignItems: 'center', justifyContent: 'center',
   },
-  secureText: {
-    fontFamily: 'Inter_600SemiBold',
-    fontSize: 11,
-    color: '#FFFFFF',
-    letterSpacing: 2.0,
-    textTransform: 'uppercase',
-  },
+  retryText: { fontFamily: 'Inter_700Bold', fontSize: 15, color: '#005E7D' },
 });

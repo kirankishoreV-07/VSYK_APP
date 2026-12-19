@@ -1,4 +1,5 @@
 import 'react-native-url-polyfill/auto';
+import { AppState, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient } from '@supabase/supabase-js';
 import type { SupportedStorage } from '@supabase/supabase-js';
@@ -81,3 +82,50 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     timeout: 20000,
   },
 });
+
+// Phones suspend timers in the background, so the automatic token refresh has
+// to be paused and resumed with the app or a session can go stale unnoticed.
+if (Platform.OS !== 'web') {
+  AppState.addEventListener('change', (state) => {
+    if (state === 'active') supabase.auth.startAutoRefresh();
+    else supabase.auth.stopAutoRefresh();
+  });
+}
+
+/**
+ * True when reading the session failed because the network did, not because
+ * the session is bad. Signing someone out for being offline is never right.
+ */
+export function isConnectionProblem(error: unknown): boolean {
+  const e = error as { name?: string; message?: string; status?: number } | null;
+  return e?.name === 'AuthRetryableFetchError'
+    || /network request failed|failed to fetch|fetch failed|timed? ?out|connection/i.test(e?.message || '');
+}
+
+const SESSION_WAIT_MS = 10_000;
+
+export type StoredSession =
+  | { status: 'ok'; session: NonNullable<Awaited<ReturnType<typeof supabase.auth.getSession>>['data']['session']> }
+  | { status: 'none' }
+  | { status: 'offline' };
+
+/**
+ * Read the saved session without hanging. Supabase keeps retrying an expired
+ * token for about 30 seconds when offline; give up sooner and say so.
+ */
+export async function readStoredSession(): Promise<StoredSession> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const result = await Promise.race([
+      supabase.auth.getSession(),
+      new Promise<'timeout'>((resolve) => { timer = setTimeout(() => resolve('timeout'), SESSION_WAIT_MS); }),
+    ]);
+    if (result === 'timeout') return { status: 'offline' };
+    if (result.error) return isConnectionProblem(result.error) ? { status: 'offline' } : { status: 'none' };
+    return result.data.session ? { status: 'ok', session: result.data.session } : { status: 'none' };
+  } catch (error) {
+    return isConnectionProblem(error) ? { status: 'offline' } : { status: 'none' };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}

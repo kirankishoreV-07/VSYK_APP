@@ -37,6 +37,7 @@ export interface ChitMember {
     chit_group_id: string;
     customer_id: string;
     ticket_number: string | null;
+    participation_share?: number | null;
     current_month: number;
     bid_status: BidStatus;
     joined_at: string;

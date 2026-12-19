@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { View, ScrollView, TouchableOpacity, StyleSheet, Alert, ActivityIndicator, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LocalizedText as Text } from '../../components/LocalizedText';
+import { ErrorState } from '../../components/ErrorState';
 import { useRouter } from 'expo-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Svg, { Path } from 'react-native-svg';
@@ -54,10 +55,11 @@ function useAvailableChits() {
       if (!memberId) return [];
       
       // Get groups the member is NOT already in
-      const { data: mine } = await supabase.from('chit_members').select('chit_group_id').eq('customer_id', memberId);
+      const { data: mine, error: mineError } = await supabase.from('chit_members').select('chit_group_id').eq('customer_id', memberId);
+      if (mineError) throw mineError;
       const joined = (mine ?? []).map((m: any) => m.chit_group_id);
       
-      let q = supabase.from('chit_groups').select('*').eq('status', 'active').order('value', { ascending: false });
+      let q = supabase.from('chit_groups').select('id, name, value, duration_months, monthly_installment, status').eq('status', 'active').order('value', { ascending: false });
       if (joined.length > 0) q = q.not('id', 'in', `(${joined.join(',')})`);
       
       const { data, error } = await q.limit(10);
@@ -106,7 +108,7 @@ export default function JoinChitScreen() {
   const handleBack = useParentBack('/(tabs)/chits');
   const [filter, setFilter] = useState<FilterKey>('short');
   const queryClient = useQueryClient();
-  const { data: chits, isLoading, isRefetching, refetch } = useAvailableChits();
+  const { data: chits, isLoading, isRefetching, error, refetch } = useAvailableChits();
   const { mutate: joinChit, isPending } = useJoinChit();
 
   useEffect(() => {
@@ -186,6 +188,8 @@ export default function JoinChitScreen() {
           <View style={{ alignItems: 'center', paddingVertical: 40 }}>
             <ActivityIndicator color={Colors.primary} size="large" />
           </View>
+        ) : error ? (
+          <ErrorState onRetry={() => { void refetch(); }} retrying={isRefetching} />
         ) : sorted.length === 0 ? (
           <View style={s.empty}>
             <MaterialCommunityIcons name="check-decagram-outline" size={36} color={Colors.secondary} />
@@ -239,7 +243,7 @@ export default function JoinChitScreen() {
                 >
                   {isPending
                     ? <ActivityIndicator color={isTop ? Colors.primary : Colors.primary} size="small" />
-                    : <Text style={[s.joinTxt, isTop && s.joinTxtPrimary]}>{isTop ? t('join.joinThisChit') : t('common.viewDetails')}</Text>
+                    : <Text style={[s.joinTxt, isTop && s.joinTxtPrimary]}>{t('join.joinThisChit')}</Text>
                   }
                 </TouchableOpacity>
               </View>

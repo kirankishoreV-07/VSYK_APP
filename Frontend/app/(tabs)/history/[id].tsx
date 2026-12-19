@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LocalizedText as Text } from '../../../components/LocalizedText';
+import { ErrorState } from '../../../components/ErrorState';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Svg, { Path, Circle } from 'react-native-svg';
@@ -500,7 +501,7 @@ export default function GroupHistoryDetailScreen() {
   const { memberId } = useMemberSession();
   const queryClient = useQueryClient();
 
-  const { data, isLoading, isRefetching, refetch } = useQuery({
+  const { data, isLoading, isRefetching, isError, refetch } = useQuery({
     queryKey: ['group-history', id, memberId],
     queryFn: () => fetchGroupHistoryDetail(id!, memberId!),
     enabled: !!id && !!memberId,
@@ -538,6 +539,22 @@ export default function GroupHistoryDetailScreen() {
     }
   };
 
+  if (isError && !data) {
+    return (
+      <SafeAreaView style={st.safe} edges={['top']}>
+        <View style={st.appBar}>
+          <TouchableOpacity onPress={handleBack} style={st.backBtn} accessibilityRole="button" accessibilityLabel={t('common.backToHistory')}>
+            <Svg width={24} height={24} viewBox="0 0 24 24" fill={Colors.primary}>
+              <Path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" />
+            </Svg>
+          </TouchableOpacity>
+          <Text style={st.appBarTitle}>{t('history.title')}</Text>
+        </View>
+        <ErrorState onRetry={() => { void refetch(); }} retrying={isRefetching} />
+      </SafeAreaView>
+    );
+  }
+
   if (isLoading || !data) {
     return (
       <SafeAreaView style={st.safe}>
@@ -558,7 +575,7 @@ export default function GroupHistoryDetailScreen() {
           </Svg>
         </TouchableOpacity>
         <Text style={st.appBarTitle} numberOfLines={1}>{summary.groupName}</Text>
-        <TouchableOpacity onPress={handleExport} style={st.exportBtn}>
+        <TouchableOpacity onPress={handleExport} style={st.exportBtn} accessibilityRole="button" accessibilityLabel={t('historyDetail.exportHistory')}>
           <Svg width={20} height={20} viewBox="0 0 24 24" fill={Colors.primary}>
             <Path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
           </Svg>
@@ -640,7 +657,7 @@ export default function GroupHistoryDetailScreen() {
                   <Text style={[st.monthTitle, m.isMemberWinner && { color: WINNER_HIGHLIGHT.text }]}>
                     {t('historyDetail.auctionMonth', { month: m.monthNumber })}
                   </Text>
-                  <Text style={st.monthSub}>{m.sourceLabel}</Text>
+                  <Text style={st.monthSub}>{t(`historyDetail.source.${sourceLabelKey(m.sourceLabel)}`)}</Text>
                 </View>
                 <View style={{ alignItems: 'flex-end', gap: 6 }}>
                   {m.isMemberWinner && (

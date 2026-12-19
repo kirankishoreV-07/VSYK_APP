@@ -1,11 +1,10 @@
-import { useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   View,
   TouchableOpacity,
   StyleSheet,
   Dimensions,
-  FlatList,
-  Animated,
+  BackHandler,
   ScrollView,
 } from 'react-native';
 import { Image } from 'expo-image';
@@ -32,7 +31,7 @@ const SLIDES = [
     step: '1 of 3',
     titleKey: 'onboarding.leadershipTitle',
     subtitleKey: '',
-    ctaKey: 'onboarding.getStarted',
+    ctaKey: 'common.next',
   },
   {
     key: 'slide2',
@@ -273,14 +272,11 @@ const VISUALS = [Slide1Visual, Slide2Visual, Slide3Visual];
 export default function OnboardingScreen() {
   const { t } = useTranslation();
   const router = useRouter();
-  const flatListRef = useRef<FlatList>(null);
-  const scrollX = useRef(new Animated.Value(0)).current;
   const [currentIndex, setCurrentIndex] = useState(0);
 
   const goNext = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     if (currentIndex < SLIDES.length - 1) {
-      flatListRef.current?.scrollToIndex({ index: currentIndex + 1 });
       setCurrentIndex(currentIndex + 1);
     } else {
       router.replace('/(auth)/login');
@@ -290,10 +286,22 @@ export default function OnboardingScreen() {
   const goBack = () => {
     Haptics.selectionAsync();
     if (currentIndex > 0) {
-      flatListRef.current?.scrollToIndex({ index: currentIndex - 1 });
       setCurrentIndex(currentIndex - 1);
     }
   };
+
+  // Android Back steps through the pages before it leaves the app.
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (currentIndex === 0) return false;
+      setCurrentIndex(currentIndex - 1);
+      return true;
+    });
+    return () => subscription.remove();
+  }, [currentIndex]);
+
+  const slide = SLIDES[currentIndex];
+  const Visual = VISUALS[currentIndex];
 
   const skip = () => {
     Haptics.selectionAsync();
@@ -321,42 +329,22 @@ export default function OnboardingScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* Slides Carousel */}
-      <Animated.FlatList
-        ref={flatListRef}
+      {/* Current page. Keyed so each page starts scrolled to its top. */}
+      <ScrollView
+        key={slide.key}
         style={styles.carousel}
-        data={SLIDES}
-        keyExtractor={(item) => item.key}
-        horizontal
-        pagingEnabled
-        showsHorizontalScrollIndicator={false}
-        scrollEnabled={false}
-        onScroll={Animated.event(
-          [{ nativeEvent: { contentOffset: { x: scrollX } } }],
-          { useNativeDriver: false }
+        contentContainerStyle={styles.slideScrollContent}
+        showsVerticalScrollIndicator={false}
+        bounces={false}
+      >
+        <Visual />
+        {slide.key === 'slide3' && (
+          <View style={styles.textSection}>
+            <Text style={styles.title}>{t(slide.titleKey)}</Text>
+            <Text style={styles.subtitle}>{slide.subtitleKey ? t(slide.subtitleKey) : ''}</Text>
+          </View>
         )}
-        renderItem={({ item, index }) => {
-          const Visual = VISUALS[index];
-          return (
-            <View style={styles.slide}>
-              <ScrollView
-                style={styles.slideScroll}
-                contentContainerStyle={styles.slideScrollContent}
-                showsVerticalScrollIndicator={false}
-                bounces={false}
-              >
-                <Visual />
-                {item.key === 'slide3' && (
-                  <View style={styles.textSection}>
-                    <Text style={styles.title}>{t(item.titleKey)}</Text>
-                    <Text style={styles.subtitle}>{item.subtitleKey ? t(item.subtitleKey) : ''}</Text>
-                  </View>
-                )}
-              </ScrollView>
-            </View>
-          );
-        }}
-      />
+      </ScrollView>
 
       {/* Bottom Section: CTA + Dots */}
       <View style={styles.bottomSection}>
@@ -425,13 +413,6 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   carousel: {
-    flex: 1,
-  },
-  slide: {
-    width: SCREEN_WIDTH,
-    flex: 1,
-  },
-  slideScroll: {
     flex: 1,
   },
   slideScrollContent: {

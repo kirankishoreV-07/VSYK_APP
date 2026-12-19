@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../supabase';
+import { roundCashPaise } from '../chitPayments';
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -47,15 +48,18 @@ export type DashboardStats = {
 
 // ─── Hooks ────────────────────────────────────────────────────
 
-/** Fetch all active chits for the current user with next payment */
-export function useActiveChits(memberId: string | null) {
+/**
+ * Fetch the current user's chits with the next payment. Finished chits are
+ * left out unless asked for.
+ */
+export function useActiveChits(memberId: string | null, includeFinished = false) {
   return useQuery<ActiveChit[]>({
-    queryKey: ['active-chits', memberId],
+    queryKey: ['active-chits', memberId, includeFinished ? 'all' : 'active'],
     queryFn: async () => {
       if (!memberId) return [];
 
       // Fetch memberships with their chit group
-      const { data: memberships, error: mErr } = await supabase
+      let query = supabase
         .from('chit_members')
         .select(`
           id,
@@ -65,30 +69,49 @@ export function useActiveChits(memberId: string | null) {
             id, name, value, duration_months, monthly_installment, status, accounting_type
           )
         `)
-        .eq('customer_id', memberId)
-        .neq('bid_status', 'completed')
-        .neq('bid_status', 'foreclosed');
+        .eq('customer_id', memberId);
+      if (!includeFinished) query = query.neq('bid_status', 'completed').neq('bid_status', 'foreclosed');
 
+      const { data: memberships, error: mErr } = await query;
       if (mErr) throw new Error(mErr.message);
       if (!memberships || memberships.length === 0) return [];
 
       // For each membership, fetch the next unpaid payment schedule
       const results: ActiveChit[] = await Promise.all(
         memberships.map(async (m: any) => {
-          const { data: payments } = await supabase
-            .from('payment_schedules')
-            .select('*')
-            .eq('chit_member_id', m.id)
-            .eq('paid', false)
-            .order('due_date', { ascending: true })
-            .limit(1);
+          const isCash = m.chit_group?.accounting_type === 'unaccounted';
+          const [{ data: payments, error: pErr }, { data: cash, error: cErr }] = await Promise.all([
+            supabase
+              .from('payment_schedules')
+              .select('*')
+              .eq('chit_member_id', m.id)
+              .eq('paid', false)
+              .order('month_number', { ascending: true }),
+            // Cash groups record money in cash_collections and never set
+            // payment_schedules.paid, so the paid months must be taken from there.
+            isCash
+              ? supabase.from('cash_collections').select('month_number, amount').eq('chit_member_id', m.id)
+              : Promise.resolve({ data: [] as { month_number: number; amount: number }[], error: null }),
+          ]);
+          if (pErr) throw new Error(pErr.message);
+          if (cErr) throw new Error(cErr.message);
+
+          const next = (payments ?? [])
+            .map((p: any) => {
+              const paid = isCash
+                ? (cash ?? []).filter((c) => c.month_number === p.month_number).reduce((sum, c) => sum + Number(c.amount || 0), 0)
+                : Number(p.paid_amount || 0);
+              const due = isCash ? roundCashPaise(Number(p.amount || 0)) : Number(p.amount || 0);
+              return { ...p, amount: Math.max(0, due - paid) };
+            })
+            .find((p: any) => p.amount > 0);
 
           return {
             membership_id: m.id,
             current_month: m.current_month,
             bid_status: m.bid_status,
             chit_group: m.chit_group as ChitGroup,
-            next_payment: payments?.[0] ?? null,
+            next_payment: (next as PaymentSchedule | undefined) ?? null,
           };
         })
       );
@@ -107,20 +130,22 @@ export function useDashboardStats(memberId: string | null) {
       if (!memberId) return { total_portfolio_value: 0, total_earnings: 0, active_chit_count: 0 };
 
       // 1) Active count
-      const { count } = await supabase
+      const { count, error: countError } = await supabase
         .from('chit_members')
         .select('*', { count: 'exact', head: true })
         .eq('customer_id', memberId)
         .neq('bid_status', 'completed');
+      if (countError) throw countError;
 
       // 2) Portfolio value & Earnings
-      const { data: memberships } = await supabase
+      const { data: memberships, error: membershipsError } = await supabase
         .from('chit_members')
         .select(`
           id,
           chit_group:chit_groups (value)
         `)
         .eq('customer_id', memberId);
+      if (membershipsError) throw membershipsError;
 
       let portfolioValue = 0;
       let totalEarnings = 0;
@@ -161,11 +186,12 @@ export function useUpcomingAuctions(memberId: string | null) {
       if (!memberId) return [];
 
       // 1. Get the group IDs this member belongs to
-      const { data: memberGroups } = await supabase
+      const { data: memberGroups, error: groupsError } = await supabase
         .from('chit_members')
         .select('chit_group_id')
         .eq('customer_id', memberId)
         .neq('bid_status', 'completed');
+      if (groupsError) throw groupsError;
         
       const groupIds = (memberGroups || []).map((g: any) => g.chit_group_id);
       if (groupIds.length === 0) return [];
@@ -202,14 +228,23 @@ export function useUpcomingAuctions(memberId: string | null) {
         return true;
       });
 
-      // 4. Return top 5 unique upcoming auctions
-      return filteredAuctions.slice(0, 5).map((a: any) => ({
+      // 4. Return top 5 unique upcoming auctions, with this member's own
+      // reminders (row-level security only ever returns the caller's).
+      const top = filteredAuctions.slice(0, 5);
+      const { data: reminders, error: remindersError } = await supabase
+        .from('auction_reminders')
+        .select('auction_id')
+        .in('auction_id', top.map((a: any) => a.id));
+      if (remindersError) throw remindersError;
+      const reminded = new Set((reminders || []).map((r: any) => r.auction_id));
+
+      return top.map((a: any) => ({
         id: a.id,
         scheduled_at: a.scheduled_at,
         status: a.status,
         min_bid: Number(a.min_bid ?? 0),
         chit_group: a.chit_group,
-        has_reminder: false,
+        has_reminder: reminded.has(a.id),
       }));
     },
     staleTime: 60 * 1000,

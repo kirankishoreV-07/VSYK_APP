@@ -1,4 +1,4 @@
-import express, { Request, Response } from 'express';
+import express, { NextFunction, Request, Response } from 'express';
 import cors from 'cors';
 import rateLimit from 'express-rate-limit';
 import dotenv from 'dotenv';
@@ -18,6 +18,7 @@ import { adminCustomerLifecycleRouter } from './admin/customerLifecycle';
 import { adminDestructiveDeletionRouter } from './admin/destructiveDeletion';
 import { membershipsRouter } from './memberships/router';
 import { auctionHistoryRouter } from './admin/auctionHistory';
+import { legalRouter } from './legal/pages';
 
 dotenv.config();
 
@@ -100,7 +101,14 @@ const otpLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-app.use(express.json());
+// Public pages first: they are plain HTML and need no body parsing.
+app.use(legalRouter);
+// Razorpay signs the exact bytes it sent, so keep them for the webhook check.
+app.use(express.json({
+  verify: (req, _res, buf) => {
+    if ((req as any).originalUrl?.startsWith('/api/payments/razorpay/webhook')) (req as any).rawBody = Buffer.from(buf);
+  },
+}));
 app.use('/api/whatsapp', whatsappRouter);
 app.use('/api/auth', otpLimiter, authRouter);
 app.use('/api/account', accountRouter);
@@ -529,7 +537,8 @@ async function runPaymentReminders(now: Date) {
   if (!supabaseAdmin) return 0;
 
   // due_date is a DATE column — compare on calendar day (today + tomorrow).
-  const toDay = (d: Date) => d.toISOString().slice(0, 10);
+  // The server runs in UTC; use the Indian calendar day like collections does.
+  const toDay = (d: Date) => new Date(d.getTime() + 330 * 60_000).toISOString().slice(0, 10);
   const today = toDay(now);
   const tomorrow = toDay(new Date(now.getTime() + 24 * 60 * 60 * 1000));
 
@@ -804,6 +813,19 @@ if (process.env.ENABLE_SCHEDULER === 'true') {
 } else {
   console.log('[Scheduler] Disabled (set ENABLE_SCHEDULER=true to enable).');
 }
+
+app.use((_req: Request, res: Response) => {
+  res.status(404).json({ error: 'Not found.' });
+});
+
+// Malformed JSON, blocked origins and unexpected errors: answer in JSON and
+// never send a stack trace to the client.
+app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
+  if (res.headersSent) return next(err);
+  const status = err?.message === 'Not allowed by CORS' ? 403 : Number(err?.status) || 500;
+  if (status >= 500) console.error('[Server] Unhandled error:', err?.message || err);
+  return res.status(status).json({ error: status >= 500 ? 'Something went wrong. Please try again.' : 'Invalid request.' });
+});
 
 app.listen(port, () => {
   console.log(`Server is running on port ${port}`);

@@ -9,6 +9,7 @@ import { supabase } from '../../lib/supabase';
 import { useRouter } from 'expo-router';
 import { apiPostAdmin } from '../../lib/api';
 import { searchCustomers } from '../../lib/customerSearch';
+import { LoadErrorBanner } from '../../components/admin/LoadErrorBanner';
 
 type CustomerType = 'Individual' | 'Company';
 
@@ -41,6 +42,7 @@ export default function AdminCustomers() {
   const [customers, setCustomers] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const slideAnim = React.useRef(new Animated.Value(400)).current;
   const listRef = React.useRef<ScrollView>(null);
 
@@ -115,8 +117,10 @@ export default function AdminCustomers() {
         if (!data || data.length < pageSize) break;
       }
       setCustomers(rows);
+      setLoadFailed(false);
     } catch (err) {
       console.error('Error fetching customers:', err);
+      setLoadFailed(true);
     }
   };
 
@@ -152,8 +156,8 @@ export default function AdminCustomers() {
       Alert.alert('Validation Error', 'Full Name and Mobile Number are required.');
       return;
     }
-    if (!/^\d{10}$/.test(normalizedMobile)) {
-      Alert.alert('Validation Error', 'Mobile Number must contain exactly 10 digits.');
+    if (!/^[6-9]\d{9}$/.test(normalizedMobile)) {
+      Alert.alert('Validation Error', 'Enter a valid 10-digit Indian mobile number. The customer signs in with it.');
       return;
     }
     if (normalizedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
@@ -255,11 +259,6 @@ export default function AdminCustomers() {
           <AppLogo size={36} />
           <Text style={styles.appBarTitle}>VSYK CHITS</Text>
         </View>
-        <View style={styles.iconButton} accessibilityElementsHidden>
-          <Svg width={24} height={24} viewBox="0 0 24 24" fill="#00789E">
-            <Path d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2zm-2 1H8v-6c0-2.48 1.51-4.5 4-4.5s4 2.02 4 4.5v6z" />
-          </Svg>
-        </View>
       </View>
 
       <ScrollView
@@ -283,6 +282,7 @@ export default function AdminCustomers() {
         scrollEventThrottle={100}
       >
 
+        <LoadErrorBanner visible={loadFailed} onRetry={() => { void fetchCustomers(); }} />
         {/* Search & Filters */}
         <View style={styles.searchSection}>
           <View style={styles.searchBar}>
@@ -333,7 +333,7 @@ export default function AdminCustomers() {
               <Svg width={12} height={12} viewBox="0 0 24 24" fill="#22C55E">
                 <Path d="M16 6l2.29 2.29-4.88 4.88-4-4L2 16.59 3.41 18l6-6 4 4 6.3-6.29L22 12V6z" />
               </Svg>
-              <Text style={styles.statTrendText}>Live DB Count</Text>
+              <Text style={styles.statTrendText}>Registered with VSYK</Text>
             </View>
           </View>
         </View>

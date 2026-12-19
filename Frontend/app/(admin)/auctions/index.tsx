@@ -262,7 +262,7 @@ function UpcomingTab({ live, upcoming, router }: { live: AuctionRow | undefined;
                 <View style={st.upcomingHeader}>
                   <View style={{ flex: 1 }}>
                     <Text style={st.upcomingGroup}>{a.chit_groups?.name}</Text>
-                    <Text style={st.upcomingCode}>{a.chit_groups?.group_code} · Auction #{a.auction_number}</Text>
+                    <Text style={st.upcomingCode}>{a.chit_groups?.group_code ? `${a.chit_groups.group_code} · ` : ''}Auction #{a.auction_number}</Text>
                   </View>
                   <View style={[st.statusPill, { backgroundColor: statusBg('upcoming') }]}>
                     <Text style={[st.statusPillText, { color: statusColor('upcoming') }]}>SCHEDULED</Text>
