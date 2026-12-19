@@ -71,7 +71,7 @@ Razorpay's own payment screen, push notifications, the phone's Back button, keyb
 | Privacy policy in the app and on the web | Pages written at `/privacy-policy`, `/delete-account`, `/support`. Need deployment, your contact details and your approval |
 | Account deletion, in app and on the web | Done in code |
 | Reviewer login | Code ready: one demo number with a fixed code (`REVIEW_LOGIN_PHONE`, `REVIEW_LOGIN_CODE`). Off by default |
-| Backend online | **Blocking.** Both Railway addresses answer "Application not found" |
+| Backend online | Done on 19 December 2026: `https://p01--vsykbackend--mrhmnzsy2ytf.code.run` (Northflank) |
 | Organization developer account | **You.** Google requires it for financial services. Needs a D-U-N-S number |
 | 12 testers for 14 days | Only for personal accounts made after 13 Nov 2023 |
 | Financial features form | **You.** Tick "Crowdfunding and chit funds" |
@@ -133,7 +133,7 @@ Sources: [Railway](https://railway.com/pricing), [Northflank](https://northflank
 ## 7. Before release, in this order
 
 1. Done: the database update is applied. Never run migration 042 again after it.
-2. Put the backend online and give its address, so `eas.json` can be updated.
+2. Done: the backend runs on Northflank and `eas.json` points to it.
 3. Set on the backend: `SUPPORT_PHONE`, `SUPPORT_EMAIL`, `COMPANY_ADDRESS`, `ONLINE_PAYMENTS_ENABLED=false`, and Firebase credentials for push. Set `EXPO_PUBLIC_SUPPORT_PHONE` for the app.
 4. Decide on `ENABLE_SCHEDULER`. While it is off, auctions do not open or close by themselves and no reminders go out. **Turning it on sends real WhatsApp messages to everyone with a due or overdue instalment.**
 5. Confirm the passwords and keys listed as exposed in `RELEASE_HANDOVER.md` were changed.
