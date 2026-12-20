@@ -32,11 +32,11 @@ type FollowupRow = {
   chit_members: {
     customer_id: string;
     customers: { full_name: string; phone: string } | null;
-    chit_groups: { id: string; name: string } | null;
+    chit_groups: { id: string; name: string; accounting_type: string } | null;
   } | null;
 };
 
-type StaffMember = { id: string; full_name: string; phone: string; active: boolean };
+type StaffMember = { id: string; full_name: string; phone: string; active: boolean; auth_user_id: string | null };
 
 const STATUS_META: Record<Status, { label: string; color: string }> = {
   pending: { label: 'Pending', color: '#94A3B8' },
@@ -72,7 +72,7 @@ function useTodaysFollowups() {
           id, chit_member_id, payment_schedule_id, assigned_staff_id, priority,
           days_overdue, amount_due, suggested_action, status,
           payment_schedules ( month_number, due_date ),
-          chit_members ( customer_id, customers ( full_name, phone ), chit_groups ( id, name ) )
+          chit_members ( customer_id, customers ( full_name, phone ), chit_groups ( id, name, accounting_type ) )
         `)
         .eq('follow_up_date', todayStr())
         .order('id', { ascending: true })
@@ -94,12 +94,29 @@ function useStaffMembers() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from('staff_members')
-        .select('id, full_name, phone, active')
+        .select('id, full_name, phone, active, auth_user_id')
         .eq('active', true)
         .order('full_name', { ascending: true });
       if (error) throw error;
       return (data ?? []) as StaffMember[];
     },
+  });
+}
+
+/** How many staff-reported collections still need the admin's confirmation. */
+function usePendingStaffCollections() {
+  return useQuery<number>({
+    queryKey: ['admin', 'staff-collections', 'count'],
+    queryFn: async () => {
+      const { count, error } = await supabase
+        .from('staff_collections')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'pending');
+      if (error) throw error;
+      return count ?? 0;
+    },
+    staleTime: 5_000,
+    refetchInterval: 30_000,
   });
 }
 
@@ -212,6 +229,7 @@ export default function CollectionsFollowupsScreen() {
   const qc = useQueryClient();
   const { data: rows, isLoading, isError, error, refetch, isRefetching } = useTodaysFollowups();
   const { data: staff } = useStaffMembers();
+  const { data: pendingStaffCollections = 0 } = usePendingStaffCollections();
   const [filter, setFilter] = useState<QueueFilter>('open');
   const [staffModalVisible, setStaffModalVisible] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -460,6 +478,19 @@ export default function CollectionsFollowupsScreen() {
                   </TouchableOpacity>
                 </View>
               </View>}
+
+              {pendingStaffCollections > 0 && (
+                <TouchableOpacity
+                  style={styles.approvalBanner}
+                  onPress={() => router.push('/(admin)/collections/approvals' as any)}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.approvalText}>
+                    {pendingStaffCollections} staff collection{pendingStaffCollections === 1 ? '' : 's'} to confirm
+                  </Text>
+                  <Text style={styles.approvalText}>{'→'}</Text>
+                </TouchableOpacity>
+              )}
 
               <QueueSummary analytics={analytics} unassignedCount={unassignedCount} />
 
@@ -749,14 +780,26 @@ function StaffManagerModal({ visible, onClose, staff }: { visible: boolean; onCl
 
   const deactivateStaff = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await supabase.from('staff_members').update({ active: false }).eq('id', id);
-      if (error) throw new Error(error.message);
+      // Through the server, so their login is deleted too.
+      await apiPostAdmin(`/api/admin/staff/${id}/remove`, {});
     },
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ['admin', 'staff-members'] });
       await qc.invalidateQueries({ queryKey: ['admin', 'collection-followups'] });
     },
     onError: (e: Error) => Alert.alert('Could not remove staff', e.message),
+  });
+
+  const [passwordFor, setPasswordFor] = useState<string | null>(null);
+  const [password, setPassword] = useState('');
+  const saveLogin = useMutation({
+    mutationFn: (person: StaffMember) => apiPostAdmin(`/api/admin/staff/${person.id}/login`, { password }),
+    onSuccess: async (_result, person) => {
+      setPasswordFor(null); setPassword('');
+      await qc.invalidateQueries({ queryKey: ['admin', 'staff-members'] });
+      Alert.alert('Login saved', `${person.full_name} can now choose Staff on the login screen and sign in with ${person.phone} and the password you set.${person.auth_user_id ? ' They have been signed out on their other phones.' : ''}`);
+    },
+    onError: (e: Error) => Alert.alert('Could not save login', e.message),
   });
 
   const canSave = name.trim().length > 0 && /^\d{10}$/.test(phone.replace(/\D/g, '')) && !addStaff.isPending;
@@ -829,18 +872,51 @@ function StaffManagerModal({ visible, onClose, staff }: { visible: boolean; onCl
               <Text style={styles.staffEmptyText}>No staff added yet — add one above.</Text>
             ) : (
               staff.map((s) => (
-                <View key={s.id} style={styles.staffRow}>
+                <React.Fragment key={s.id}>
+                <View style={styles.staffRow}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.staffName}>{s.full_name}</Text>
-                    <Text style={styles.staffPhone}>{s.phone}</Text>
+                    <Text style={styles.staffPhone}>{s.phone} · {s.auth_user_id ? 'Can log in' : 'No login yet'}</Text>
                   </View>
-                  <TouchableOpacity disabled={deactivateStaff.isPending} onPress={() => Alert.alert('Remove staff member?', `Remove ${s.full_name} from the active staff directory?`, [
+                  <TouchableOpacity
+                    disabled={saveLogin.isPending}
+                    onPress={() => { setPassword(''); setPasswordFor(passwordFor === s.id ? null : s.id); }}
+                    style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${s.auth_user_id ? 'New password' : 'Give login'} for ${s.full_name}`}
+                  >
+                    <Text style={[styles.removeText, { color: Colors.primary }]}>{s.auth_user_id ? 'New password' : 'Give login'}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity disabled={deactivateStaff.isPending} onPress={() => Alert.alert('Remove staff member?', `${s.full_name} will no longer be able to log in, and their customers become unassigned.`, [
                     { text: 'Cancel', style: 'cancel' },
                     { text: 'Remove', style: 'destructive', onPress: () => deactivateStaff.mutate(s.id) },
                   ])} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}>
                     <Text style={styles.removeText}>Remove</Text>
                   </TouchableOpacity>
                 </View>
+                {passwordFor === s.id && (
+                  <View style={styles.staffForm}>
+                    <TextInput
+                      style={styles.input}
+                      placeholder="Password, at least 8 characters"
+                      accessibilityLabel={`Password for ${s.full_name}`}
+                      placeholderTextColor="#94A3B8"
+                      value={password}
+                      onChangeText={setPassword}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      maxLength={72}
+                    />
+                    <TouchableOpacity
+                      style={[styles.primaryBtn, (password.length < 8 || saveLogin.isPending) && styles.primaryBtnDisabled]}
+                      disabled={password.length < 8 || saveLogin.isPending}
+                      onPress={() => saveLogin.mutate(s)}
+                    >
+                      {saveLogin.isPending ? <ActivityIndicator color="#FFF" size="small" /> : <Text style={styles.primaryBtnText}>Save login</Text>}
+                    </TouchableOpacity>
+                  </View>
+                )}
+                </React.Fragment>
               ))
             )}
           </ScrollView>
@@ -874,6 +950,9 @@ function AssignStaffModal({
         <View style={styles.modalCard}>
           <Text style={styles.modalTitle}>Assign staff</Text>
           <Text style={styles.assignModalSub} numberOfLines={1}>For follow-up with {custName}</Text>
+          {row?.chit_members?.chit_groups?.accounting_type === 'unaccounted' && (
+            <Text style={styles.staffPhone}>The staff app lists registered chits only. This one will not appear there.</Text>
+          )}
 
           {staff.length === 0 ? (
             <View style={{ paddingVertical: 20, gap: 10 }}>
@@ -1023,6 +1102,8 @@ const styles = StyleSheet.create({
   paymentBtn: { minHeight: 46, paddingHorizontal: 10, borderRadius: 12, backgroundColor: Colors.primary, alignItems: 'center', justifyContent: 'center' },
   paymentBtnText: { fontFamily: 'Inter_600SemiBold', fontSize: 10.5, color: '#FFF' },
 
+  approvalBanner: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 48, marginHorizontal: 16, marginTop: 12, paddingHorizontal: 16, borderRadius: 12, backgroundColor: '#FFF7ED', borderWidth: 1, borderColor: '#FDBA74' },
+  approvalText: { fontFamily: 'Inter_600SemiBold', fontSize: 14, color: '#9A3412' },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' },
   modalCard: { backgroundColor: '#FFF', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, gap: 12, maxHeight: '85%' },
   modalTitle: { fontFamily: 'SpaceGrotesk_700Bold', fontSize: 18, color: '#0B1C30' },
@@ -1031,7 +1112,7 @@ const styles = StyleSheet.create({
   input: { borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 12, fontFamily: 'Inter_400Regular', fontSize: 14, color: '#0B1C30' },
   primaryBtnDisabled: { opacity: 0.45 },
   staffListHeader: { paddingTop: 4 },
-  staffListScroll: { maxHeight: 220 },
+  staffListScroll: { maxHeight: 300 },
   staffEmptyText: { fontFamily: 'Inter_400Regular', fontSize: 13, color: '#94A3B8', paddingVertical: 10 },
   staffRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
   staffName: { fontFamily: 'Inter_600SemiBold', fontSize: 13.5, color: '#0B1C30' },

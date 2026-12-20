@@ -26,13 +26,14 @@ async function postJson<T>(
     path: string,
     payload: unknown,
     headers: Record<string, string>,
+    timeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<T> {
     if (!API_BASE_URL) {
         throw new ApiError(i18n.t('errors.serverProblem'), 0);
     }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
     let response: Response;
 
     try {
@@ -148,7 +149,7 @@ export function apiDeleteAdmin<T>(path: string, payload: unknown): Promise<T> {
  * token. Required for server-authoritative endpoints (payments) that resolve
  * the caller's identity from the JWT rather than trusting client-sent ids.
  */
-export async function apiPostAuthed<T>(path: string, payload: unknown): Promise<T> {
+export async function apiPostAuthed<T>(path: string, payload: unknown, timeoutMs?: number): Promise<T> {
     if (!API_BASE_URL) {
         throw new ApiError(i18n.t('errors.serverProblem'), 0);
     }
@@ -161,5 +162,12 @@ export async function apiPostAuthed<T>(path: string, payload: unknown): Promise<
     return postJson<T>(path, payload, {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
-    });
+    }, timeoutMs);
+}
+
+/** GET with the current session attached (staff screens). */
+export async function apiGetAuthed<T>(path: string): Promise<T> {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token) throw new ApiError(i18n.t('errors.notAuthenticated'), 401);
+    return adminRequest<T>('GET', path);
 }

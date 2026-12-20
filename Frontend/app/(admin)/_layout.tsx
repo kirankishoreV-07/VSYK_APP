@@ -18,6 +18,7 @@ function parentPathForNestedAdminRoute(pathname: string): string | null {
   if (pathname === '/auctions/live') return '/auctions';
   if (pathname === '/reports' || pathname === '/deletion-requests') return '/settings';
   if (pathname === '/collections/followups') return '/dashboard';
+  if (pathname === '/collections/approvals') return '/collections/followups';
   if (pathname === '/collections/group') return '/collections/followups';
   return null;
 }
@@ -243,6 +244,10 @@ export default function AdminLayout() {
       <Tabs.Screen
         name="collections/followups"
         options={{ href: null, title: 'Collections Follow-ups' }}
+      />
+      <Tabs.Screen
+        name="collections/approvals"
+        options={{ href: null, title: 'Staff Collections' }}
       />
       <Tabs.Screen
         name="auctions/live"

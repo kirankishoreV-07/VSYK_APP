@@ -137,6 +137,27 @@ export default function AdminSettings() {
           activeOpacity={0.7}
           onPress={() => {
             Haptics.selectionAsync();
+            router.push('/(admin)/collections/approvals' as any);
+          }}
+        >
+          <View style={styles.menuItemLeft}>
+            <View style={[styles.iconBox, { backgroundColor: '#F0FDF4' }]}>
+              <Svg width={20} height={20} viewBox="0 0 24 24" fill="#15803D">
+                <Path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" />
+              </Svg>
+            </View>
+            <Text style={styles.menuText}>Staff Collections to Confirm</Text>
+          </View>
+          <Svg width={20} height={20} viewBox="0 0 24 24" fill="#94A3B8">
+            <Path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z" />
+          </Svg>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.menuItem}
+          activeOpacity={0.7}
+          onPress={() => {
+            Haptics.selectionAsync();
             router.push('/(admin)/deletion-requests');
           }}
         >

@@ -67,6 +67,12 @@ export default function SplashScreen() {
       return;
     }
 
+    // Only a hint for where to go: the server checks staff on every request.
+    if ((stored.session.user.user_metadata as any)?.role === 'staff') {
+      router.replace('/(staff)/staff' as any);
+      return;
+    }
+
     const { data: admin, error } = await supabase
       .from('admin_users')
       .select('id')

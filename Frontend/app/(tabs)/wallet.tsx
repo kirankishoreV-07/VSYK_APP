@@ -1,3 +1,4 @@
+import ReportExport from '../../components/ReportExport';
 import { useState, useEffect, useMemo } from 'react';
 import {
   View, ScrollView, TouchableOpacity, StyleSheet,
@@ -178,6 +179,7 @@ export default function WalletScreen() {
         refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={Colors.primary} />}
       >
         <Text style={s.headerSub}>{t('history.subtitle')}</Text>
+        <ReportExport />
 
         <View style={s.filterRow}>
           {(['all', 'active', 'completed'] as const).map((key) => (

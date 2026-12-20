@@ -8,7 +8,11 @@ import admin from 'firebase-admin';
 import { createClient } from '@supabase/supabase-js';
 import { whatsappRouter } from './whatsapp';
 import { authRouter } from './auth/otp';
+import { staffAuthRouter } from './staff/auth';
+import { staffRouter } from './staff/router';
+import { adminStaffRouter } from './staff/adminRouter';
 import { paymentsRouter } from './payments/payments';
+import { reportRouter } from './reports/router';
 import { notifyInstallmentDueForAuction, runOverdueSweep, notifyAuctionScheduled, notifyAuctionReminders, sweepStaleNotificationClaims } from './whatsapp/proactiveNotifications';
 import { requireAdminAuth } from './middleware/adminAuth';
 import { accountRouter } from './account/deletion';
@@ -110,12 +114,15 @@ app.use(express.json({
   },
 }));
 app.use('/api/whatsapp', whatsappRouter);
+app.use('/api/auth/staff', otpLimiter, staffAuthRouter);
 app.use('/api/auth', otpLimiter, authRouter);
+app.use('/api/staff', staffRouter);
 app.use('/api/account', accountRouter);
 app.use('/api/collections', collectionsRouter);
 app.use('/api/admin', adminCustomerLifecycleRouter);
 app.use('/api/admin', adminDestructiveDeletionRouter);
 app.use('/api/admin', auctionHistoryRouter);
+app.use('/api/admin', adminStaffRouter);
 app.use('/api/memberships', membershipsRouter);
 
 app.get('/api/health', (req: Request, res: Response) => {
@@ -591,6 +598,7 @@ async function runPaymentReminders(now: Date) {
 // payment from Razorpay, records paid_amount idempotently, and only marks a
 // schedule fully paid when the full amount is actually verified.
 app.use('/api/payments', paymentsRouter);
+app.use('/api/reports', reportRouter);
 
 // These 5 admin/scheduler routes mutate real financial data (apply-settlement
 // rewrites payment_schedules.amount/dividend_amount for a whole group) or
@@ -827,6 +835,6 @@ app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
   return res.status(status).json({ error: status >= 500 ? 'Something went wrong. Please try again.' : 'Invalid request.' });
 });
 
-app.listen(port, () => {
+app.listen({port: Number(port), host: process.env.BIND_HOST}, () => {
   console.log(`Server is running on port ${port}`);
 });

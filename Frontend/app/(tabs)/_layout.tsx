@@ -106,6 +106,7 @@ export default function TabLayout() {
         name="index"
         options={{
           tabBarItemStyle: styles.tabBarItem,
+          tabBarAccessibilityLabel: t('nav.home'),
           tabBarIcon: ({ focused }) => (
             <TabItem focused={focused} label={t('nav.home')}>
               <HomeIcon c={focused ? Colors.primary : '#94A3B8'} />
@@ -117,6 +118,7 @@ export default function TabLayout() {
         name="chits"
         options={{
           tabBarItemStyle: styles.tabBarItem,
+          tabBarAccessibilityLabel: t('nav.chits'),
           tabBarIcon: ({ focused }) => (
             <TabItem focused={focused} label={t('nav.chits')}>
               <ChitsIcon c={focused ? Colors.primary : '#94A3B8'} />
@@ -128,6 +130,7 @@ export default function TabLayout() {
         name="member-auctions"
         options={{
           tabBarItemStyle: styles.tabBarItem,
+          tabBarAccessibilityLabel: t('nav.auctions'),
           tabBarIcon: ({ focused }) => (
             <TabItem focused={focused} label={t('nav.auctions')}>
               <AuctionsIcon c={focused ? Colors.primary : '#94A3B8'} />
@@ -139,6 +142,7 @@ export default function TabLayout() {
         name="wallet"
         options={{
           tabBarItemStyle: styles.tabBarItem,
+          tabBarAccessibilityLabel: t('nav.wallet'),
           tabBarIcon: ({ focused }) => (
             <TabItem focused={focused} label={t('nav.wallet')}>
               <WalletIcon c={focused ? Colors.primary : '#94A3B8'} />
@@ -150,6 +154,7 @@ export default function TabLayout() {
         name="profile"
         options={{
           tabBarItemStyle: styles.tabBarItem,
+          tabBarAccessibilityLabel: t('nav.profile'),
           tabBarIcon: ({ focused }) => (
             <TabItem focused={focused} label={t('nav.profile')}>
               <ProfileIcon c={focused ? Colors.primary : '#94A3B8'} />

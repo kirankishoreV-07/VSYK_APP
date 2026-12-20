@@ -1,3 +1,4 @@
+import ReportExport from '../../../components/ReportExport';
 import { useEffect, useState, useRef } from 'react';
 import {
   View, ScrollView, TouchableOpacity, StyleSheet,
@@ -575,11 +576,11 @@ export default function GroupHistoryDetailScreen() {
           </Svg>
         </TouchableOpacity>
         <Text style={st.appBarTitle} numberOfLines={1}>{summary.groupName}</Text>
-        <TouchableOpacity onPress={handleExport} style={st.exportBtn} accessibilityRole="button" accessibilityLabel={t('historyDetail.exportHistory')}>
+        <ReportExport membershipId={id} csv={handleExport} style={st.exportBtn}>
           <Svg width={20} height={20} viewBox="0 0 24 24" fill={Colors.primary}>
             <Path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
           </Svg>
-        </TouchableOpacity>
+        </ReportExport>
       </View>
 
       <ScrollView
@@ -723,12 +724,12 @@ export default function GroupHistoryDetailScreen() {
           );
         })}
 
-        <TouchableOpacity style={st.exportFullBtn} onPress={handleExport}>
+        <ReportExport membershipId={id} csv={handleExport} style={st.exportFullBtn}>
           <Svg width={18} height={18} viewBox="0 0 24 24" fill="#FFFFFF">
             <Path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
           </Svg>
           <Text style={st.exportFullBtnText}>{t('historyDetail.exportHistory')}</Text>
-        </TouchableOpacity>
+        </ReportExport>
 
         <View style={{ height: 100 }} />
       </ScrollView>

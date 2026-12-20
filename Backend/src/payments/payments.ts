@@ -205,7 +205,7 @@ async function recordPayment(
   return {
     status: 'recorded',
     body: {
-      verified: true,
+      verified: true, paymentReference: payment.id,
       alreadyProcessed: result.result_status === 'already_processed',
       fullyPaid: result.fully_paid,
       partial,
@@ -418,7 +418,7 @@ paymentsRouter.post('/razorpay/verify', async (req: Request, res: Response) => {
         .maybeSingle();
       const due = Number((sch as any)?.amount || 0);
       const paid = Number((sch as any)?.paid_amount || 0);
-      return res.json({ verified: true, alreadyProcessed: true, fullyPaid: !!(sch as any)?.paid, paidAmount: paid, remaining: Math.max(0, due - paid) });
+      return res.json({ verified: true, paymentReference: paymentId, alreadyProcessed: true, fullyPaid: !!(sch as any)?.paid, paidAmount: paid, remaining: Math.max(0, due - paid) });
     }
 
     // 4. Re-fetch the payment from Razorpay — trust Razorpay, not the client.

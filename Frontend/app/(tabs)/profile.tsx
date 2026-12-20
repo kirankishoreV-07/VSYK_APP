@@ -280,15 +280,15 @@ export default function ProfileScreen() {
           <View style={s.statsRow}>
             <View style={s.statCard}>
               <Text style={s.statLabel}>{t('profile.activeGroups')}</Text>
-              <Text style={s.statVal}>{chits?.length ?? 0}</Text>
+              <Text style={s.statVal} numberOfLines={1} adjustsFontSizeToFit>{chits?.length ?? 0}</Text>
             </View>
             <View style={s.statCard}>
               <Text style={s.statLabel}>{t('dashboard.totalValue')}</Text>
-              <Text style={s.statVal}>{formatPaise(stats?.total_portfolio_value ?? 0)}</Text>
+              <Text style={s.statVal} numberOfLines={1} adjustsFontSizeToFit>{formatPaise(stats?.total_portfolio_value ?? 0)}</Text>
             </View>
             <View style={s.statCard}>
               <Text style={s.statLabel}>{t('profile.customerType')}</Text>
-              <Text style={s.statVal}>{memberProfile.customer_type ? t(`profile.customerTypes.${memberProfile.customer_type.toLowerCase()}`, { defaultValue: memberProfile.customer_type }) : t('profile.customerTypes.individual')}</Text>
+              <Text style={s.statVal} numberOfLines={1} adjustsFontSizeToFit>{memberProfile.customer_type ? t(`profile.customerTypes.${memberProfile.customer_type.toLowerCase()}`, { defaultValue: memberProfile.customer_type }) : t('profile.customerTypes.individual')}</Text>
             </View>
           </View>
 

@@ -1,3 +1,4 @@
+import ReportExport, { downloadReport } from '../../../components/ReportExport';
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../../../lib/supabase';
@@ -198,8 +199,10 @@ function getMonthPeriod(payment: PaymentRow, groupStartDate?: string | null, loc
 }
 
 function MonthTimelineItem({
-  p, isCurrentDue, onPay, paying, payableAmount, groupStartDate, auctionStatus, partialPaid, isUnaccountedGroup, cashCollection, isMemberWinner, winnerPrizeAmount, prizeSettlements = [], wonAuction, onShowPrizeDetails,
+  p, isCurrentDue, onPay, paying, payableAmount, groupStartDate, auctionStatus, partialPaid, isUnaccountedGroup, cashCollection, isMemberWinner, winnerPrizeAmount, prizeSettlements = [], wonAuction, onShowPrizeDetails, receiptFor,
 }: {
+  /** The membership to fetch this month's receipts for, once something is paid. */
+  receiptFor?: string;
   p: PaymentRow;
   isCurrentDue: boolean;
   onPay: (p: PaymentRow, payableAmount: number) => void;
@@ -349,6 +352,7 @@ function MonthTimelineItem({
         <View style={ts.innerDivider} />
 
         {/* Action */}
+        {!!receiptFor && <ReportExport membershipId={receiptFor} cycle={p.month_number} />}
         {isPaid ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <Svg width={16} height={16} viewBox="0 0 24 24" fill={Colors.secondary}>
@@ -557,19 +561,23 @@ export default function ChitDetailScreen() {
   // (see Backend/src/payments/payments.ts). The client refreshes its cached
   // views once the server confirms the recorded payment.
   type PaymentResult = {
-    verified?: boolean; fullyPaid?: boolean; remaining?: number;
+    verified?: boolean; paymentReference?: string; fullyPaid?: boolean; remaining?: number;
     appliedAmount?: number; pending?: boolean; nothingToRecover?: boolean; error?: string;
   };
 
   const showPaymentRecorded = (payment: PaymentRow, result: PaymentResult) => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     refreshAfterPayment();
+    const buttons = result.paymentReference ? [
+      { text: t('common.ok'), style: 'cancel' as const },
+      { text: t('reports.download'), onPress: () => { void downloadReport({ membershipId: id }, 'receipt', undefined, result.paymentReference); } },
+    ] : undefined;
     if (result.fullyPaid) {
-      Alert.alert(t('chitDetail.paymentSuccessful'), t('chitDetail.monthFullyPaid', { month: payment.month_number }));
+      Alert.alert(t('chitDetail.paymentSuccessful'), t('chitDetail.monthFullyPaid', { month: payment.month_number }), buttons);
     } else {
       Alert.alert(t('chitDetail.partialRecorded'), t('chitDetail.partialRecordedMessage', {
         amount: formatPaise(result.appliedAmount ?? 0), remaining: formatPaise(result.remaining ?? 0),
-      }));
+      }), buttons);
     }
   };
 
@@ -820,7 +828,11 @@ export default function ChitDetailScreen() {
           </Svg>
         </TouchableOpacity>
         <Text style={s.appBarTitle} numberOfLines={1}>{group.name}</Text>
-        <View style={{ width: 40 }} />
+        <ReportExport membershipId={id} style={s.backBtn}>
+          <Svg width={22} height={22} viewBox="0 0 24 24" fill={Colors.primary}>
+            <Path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
+          </Svg>
+        </ReportExport>
       </View>
 
       <ScrollView
@@ -919,6 +931,7 @@ export default function ChitDetailScreen() {
                     prizeSettlements={prizeSettlements}
                     wonAuction={memberWonThisMonth ? auction : undefined}
                     onShowPrizeDetails={memberWonThisMonth ? onShowPrizeDetails : undefined}
+                    receiptFor={partialPaid > 0 || cashCollection ? id : undefined}
                   />
                   {idx < payments.length - 1 && <View style={ts.connector} />}
                 </View>

@@ -24,6 +24,7 @@ import {
   getPlaceholderAuctionScheduleDate,
 } from '../../../../lib/auctionUtils';
 import { useAdminParentBack } from '../../../../lib/hooks/admin/useAdminParentBack';
+import ReportExport from '../../../../components/ReportExport';
 import { DestructiveDeleteCard } from '../../../../components/admin/DestructiveDeleteCard';
 
 // ── Step3Review: extracted to avoid IIFE JSX parsing issues ──
@@ -869,6 +870,13 @@ export default function AdminGroupDetail() {
             {(group?.status || 'ACTIVE').toUpperCase()}
           </Text>
         </View>
+        {!!group?.id && (
+          <ReportExport admin groupId={group.id} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+            <Svg width={22} height={22} viewBox="0 0 24 24" fill="#01789E">
+              <Path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
+            </Svg>
+          </ReportExport>
+        )}
       </View>
 
       <ScrollView

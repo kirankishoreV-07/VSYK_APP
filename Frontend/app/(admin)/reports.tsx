@@ -1,3 +1,4 @@
+import ReportExport from '../../components/ReportExport';
 import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, ScrollView, StyleSheet, TouchableOpacity, Platform, RefreshControl, Dimensions, Animated, LayoutAnimation, UIManager, TextInput, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -355,12 +356,12 @@ export default function AdminReports() {
           </TouchableOpacity>
           <Text style={styles.appBarTitle}>Reports & Analytics</Text>
         </View>
-        <TouchableOpacity style={styles.exportBtn} hitSlop={10} onPress={handleExport} accessibilityRole="button" accessibilityLabel="Export collections report">
+        <ReportExport admin csv={handleExport} style={styles.exportBtn}>
           <Svg width={16} height={16} viewBox="0 0 24 24" fill="#005E7D">
             <Path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
           </Svg>
           <Text style={styles.exportBtnText}>Export</Text>
-        </TouchableOpacity>
+        </ReportExport>
       </View>
 
       <ScrollView 
@@ -477,6 +478,7 @@ export default function AdminReports() {
               {/* Expanded Customer Details */}
               {isExpanded && (
                 <View style={styles.customerList}>
+                  <ReportExport admin groupId={group.id} />
                   
                   {/* Search Bar */}
                   <View style={styles.searchContainer}>

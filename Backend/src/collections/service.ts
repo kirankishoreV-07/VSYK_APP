@@ -366,9 +366,27 @@ async function reconcileFollowups(now: Date): Promise<GenerateResult> {
     return { generated: 0, skippedExisting: 0, eligible: 0 };
   }
 
+  // A new day starts with yesterday's assignments, so staff keep their own
+  // customers without the admin assigning everyone again each morning.
+  const { data: earlier } = await readAll(() => sb.from('collection_followups')
+    .select('id, payment_schedule_id, assigned_staff_id, follow_up_date')
+    .gte('follow_up_date', toDay(new Date(now.getTime() - 30 * 86_400_000)))
+    .lt('follow_up_date', today));
+  const lastAssignment = new Map<string, { day: string; staffId: string | null }>();
+  for (const task of earlier) {
+    const known = lastAssignment.get(task.payment_schedule_id);
+    if (!known || task.follow_up_date > known.day) {
+      lastAssignment.set(task.payment_schedule_id, { day: task.follow_up_date, staffId: task.assigned_staff_id });
+    }
+  }
+  const newTasks = inserts.map((task: any) => {
+    const staffId = lastAssignment.get(task.payment_schedule_id)?.staffId;
+    return { ...task, assigned_staff_id: staffId && activeStaffIds.has(staffId) ? staffId : null };
+  });
+
   const { data: inserted, error: insErr } = await sb
     .from('collection_followups')
-    .upsert(inserts, {
+    .upsert(newTasks, {
       onConflict: 'chit_member_id,payment_schedule_id,follow_up_date',
       ignoreDuplicates: true,
     })

@@ -41,11 +41,14 @@ export default function LoginScreen() {
   const { t, i18n } = useTranslation();
   const router = useRouter();
   const { loginWithSession } = useMemberSession();
-  const [role, setRole] = useState<'member' | 'admin'>('member');
+  const [role, setRole] = useState<'member' | 'staff' | 'admin'>('member');
   const [phone, setPhone] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showAdminPassword, setShowAdminPassword] = useState(false);
+  const [staffPhone, setStaffPhone] = useState('');
+  const [staffPassword, setStaffPassword] = useState('');
+  const staffPasswordRef = useRef<TextInput>(null);
   const [loading, setLoading] = useState(false);
   // Member OTP flow
   const [memberStep, setMemberStep] = useState<'phone' | 'otp'>('phone');
@@ -120,6 +123,30 @@ export default function LoginScreen() {
     setMemberStep('phone');
     setOtp('');
     setResendIn(0);
+  };
+
+  // Staff sign in with the password the admin gave them. Their session opens
+  // only the staff screen; the server refuses it everywhere else.
+  const handleStaffLogin = async () => {
+    if (loading) return;
+    if (!isIndianMobile(staffPhone) || !staffPassword) {
+      Alert.alert(t('staff.login_loginFailed'), t('staff.login_staffMissing'));
+      return;
+    }
+    Keyboard.dismiss();
+    setLoading(true);
+    try {
+      const result = await apiPost<AdminLoginResponse>('/api/auth/staff/login', { phone: staffPhone, password: staffPassword });
+      const { error } = await supabase.auth.setSession(result.session);
+      if (error) throw error;
+      setStaffPassword('');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      router.replace('/(staff)/staff' as any);
+    } catch (err: any) {
+      Alert.alert(t('staff.login_loginFailed'), err?.message || t('errors.serverProblem'));
+    } finally {
+      setLoading(false);
+    }
   };
 
   // Real Supabase Auth sign-in, then confirm the resulting session actually
@@ -211,9 +238,9 @@ export default function LoginScreen() {
                 transition={200}
               />
             </View>
-            <Text style={styles.welcomeTitle}>{role === 'member' ? t('login.welcomeBack') : 'Welcome Back'}</Text>
+            <Text style={styles.welcomeTitle}>{role !== 'admin' ? t('login.welcomeBack') : 'Welcome Back'}</Text>
             <Text style={styles.welcomeSubtitle}>
-              {role === 'member' ? t('login.welcomeSubtitle') : 'Access the administration portal securely.'}
+              {role === 'member' ? t('login.welcomeSubtitle') : role === 'staff' ? t('staff.login_staffSubtitle') : 'Access the administration portal securely.'}
             </Text>
           </View>
 
@@ -237,6 +264,15 @@ export default function LoginScreen() {
                 ]}
               >
                 {t('login.member')}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.roleBtn, role === 'staff' && styles.roleBtnActive]}
+              onPress={() => { setRole('staff'); Haptics.selectionAsync(); }}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.roleBtnText, role === 'staff' && styles.roleBtnTextActive]}>
+                {t('staff.login_staff')}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -366,6 +402,59 @@ export default function LoginScreen() {
                   </TouchableOpacity>
                 </>
               )
+            ) : role === 'staff' ? (
+              <>
+                <View style={styles.inputGroup}>
+                  <Text style={styles.inputLabel}>{t('staff.login_staffPhone')}</Text>
+                  <View style={styles.phoneInputRow}>
+                    <Text style={styles.phonePrefix}>+91</Text>
+                    <TextInput
+                      style={styles.phoneInput}
+                      placeholder={t('login.phonePlaceholder')}
+                      placeholderTextColor="#CBD5E1"
+                      keyboardType="phone-pad"
+                      autoComplete="tel"
+                      textContentType="telephoneNumber"
+                      accessibilityLabel={t('staff.login_staffPhone')}
+                      value={staffPhone}
+                      onChangeText={(value) => setStaffPhone(toLocalMobile(value))}
+                      onSubmitEditing={() => staffPasswordRef.current?.focus()}
+                      editable={!loading}
+                    />
+                  </View>
+                </View>
+                <View style={styles.inputGroup}>
+                  <Text style={styles.inputLabel}>{t('staff.login_staffPassword')}</Text>
+                  <TextInput
+                    ref={staffPasswordRef}
+                    style={styles.textInput}
+                    placeholder={t('staff.login_staffPasswordPlaceholder')}
+                    placeholderTextColor="#CBD5E1"
+                    value={staffPassword}
+                    onChangeText={setStaffPassword}
+                    secureTextEntry
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="current-password"
+                    textContentType="password"
+                    returnKeyType="done"
+                    onSubmitEditing={handleStaffLogin}
+                    editable={!loading}
+                  />
+                  <Text style={styles.inputHint}>{t('staff.login_staffHelp')}</Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.submitBtn}
+                  onPress={handleStaffLogin}
+                  activeOpacity={0.9}
+                  disabled={loading}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.submitBtnText}>
+                    {loading ? t('staff.login_loggingIn') : t('staff.login_staffLogin')}
+                  </Text>
+                </TouchableOpacity>
+              </>
             ) : (
               <>
                 {/* Admin Email Input */}
@@ -453,14 +542,14 @@ export default function LoginScreen() {
           {/* Support + privacy */}
           <View style={styles.supportRow}>
             <Text style={styles.supportText}>
-              {role === 'member' ? t('login.needHelp') : 'Need help logging in?'}
+              {role !== 'admin' ? t('login.needHelp') : 'Need help logging in?'}
             </Text>
             <TouchableOpacity
               style={styles.linkBtn}
               accessibilityRole="link"
               onPress={() => { openSupport().catch(() => Alert.alert(t('login.contactSupport'), t('errors.supportUnavailable'))); }}
             >
-              <Text style={styles.supportLink}>{role === 'member' ? t('login.contactSupport') : 'Contact Support'}</Text>
+              <Text style={styles.supportLink}>{role !== 'admin' ? t('login.contactSupport') : 'Contact Support'}</Text>
             </TouchableOpacity>
           </View>
           <TouchableOpacity
@@ -468,7 +557,7 @@ export default function LoginScreen() {
             accessibilityRole="link"
             onPress={() => { WebBrowser.openBrowserAsync(PRIVACY_POLICY_URL).catch(() => Alert.alert(t('privacy.title'), t('errors.noConnection'))); }}
           >
-            <Text style={styles.supportLink}>{role === 'member' ? t('profile.privacyPolicy') : 'Privacy Policy'}</Text>
+            <Text style={styles.supportLink}>{role !== 'admin' ? t('profile.privacyPolicy') : 'Privacy Policy'}</Text>
           </TouchableOpacity>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -557,11 +646,15 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.xl,
   },
   roleBtn: {
-    flex: 1,
+    // Share the row by text length: Tamil labels are much longer.
+    flexGrow: 1,
+    flexShrink: 1,
+    minHeight: 44,
     paddingVertical: Spacing.sm,
-    paddingHorizontal: Spacing.md,
+    paddingHorizontal: 4,
     borderRadius: Radii.lg,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   roleBtnActive: {
     backgroundColor: '#FFFFFF',
@@ -570,7 +663,8 @@ const styles = StyleSheet.create({
   roleBtnText: {
     fontFamily: 'Inter_600SemiBold',
     fontSize: 12,
-    letterSpacing: 0.6,
+    letterSpacing: 0.3,
+    textAlign: 'center',
     color: '#94A3B8',
     textTransform: 'uppercase',
   },

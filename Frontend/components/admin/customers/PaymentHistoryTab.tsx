@@ -1,3 +1,4 @@
+import ReportExport from '../../ReportExport';
 import React, { useMemo, useState } from 'react';
 import {
     View,
@@ -463,12 +464,12 @@ export function PaymentHistoryTab({
                             setPage(0);
                         }}
                     />
-                    <TouchableOpacity style={styles.exportBtn} onPress={handleExport}>
+                    <ReportExport admin membershipId={membership.id} csv={handleExport} style={styles.exportBtn}>
                         <Svg width={18} height={18} viewBox="0 0 24 24" fill={AdminColors.primaryContainer}>
                             <Path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
                         </Svg>
-                        <Text style={styles.exportBtnText}>Export to CSV</Text>
-                    </TouchableOpacity>
+                        <Text style={styles.exportBtnText}>PDF / CSV</Text>
+                    </ReportExport>
                 </View>
             </View>
 
