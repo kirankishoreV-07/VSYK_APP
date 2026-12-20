@@ -3,9 +3,10 @@ import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, RefreshContro
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
-import Svg, { Path } from 'react-native-svg';
 import ReportExport from '../../../components/ReportExport';
 import { ErrorState } from '../../../components/ErrorState';
+import { AdminHeader, Chips } from '../../../components/admin/ui';
+import { CollectionTabs } from '../../../components/admin/CollectionTabs';
 import { apiPostAdmin } from '../../../lib/api';
 import { Colors, Shadows } from '../../../lib/constants';
 import { useAdminParentBack } from '../../../lib/hooks/admin/useAdminParentBack';
@@ -73,21 +74,8 @@ export default function StaffCollectionsScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <View style={styles.appBar}>
-        <TouchableOpacity onPress={handleBack} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Back to follow-ups">
-          <Svg width={24} height={24} viewBox="0 0 24 24" fill={Colors.primary}>
-            <Path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" />
-          </Svg>
-        </TouchableOpacity>
-        <Text style={styles.title}>Staff Collections</Text>
-      </View>
-      <View style={styles.tabs}>
-        {(['pending', 'reviewed'] as const).map((key) => (
-          <TouchableOpacity key={key} style={[styles.tab, tab === key && styles.tabActive]} onPress={() => setTab(key)} accessibilityRole="tab" accessibilityState={{ selected: tab === key }}>
-            <Text style={[styles.tabText, tab === key && { color: Colors.primary }]}>{key === 'pending' ? 'To confirm' : 'Done'}</Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+      <AdminHeader title="Collections" subtitle="Confirm money your staff collected" onBack={handleBack} backLabel="Back to follow-ups" />
+      <CollectionTabs active="approvals" pending={tab === 'pending' ? data.length : 0} />
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView
@@ -95,6 +83,7 @@ export default function StaffCollectionsScreen() {
           keyboardShouldPersistTaps="handled"
           refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { void refetch(); }} tintColor={Colors.primary} />}
         >
+          <Chips active={tab} onChange={setTab} options={[{ key: 'pending', label: 'To confirm' }, { key: 'reviewed', label: 'Done' }]} />
           {isLoading ? (
             <ActivityIndicator size="large" color={Colors.primary} style={{ marginTop: 48 }} />
           ) : error ? (
@@ -172,13 +161,6 @@ export default function StaffCollectionsScreen() {
 const button = { flex: 1, minHeight: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center' } as const;
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F8FAFC' },
-  appBar: { height: 64, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, backgroundColor: '#FFFFFF' },
-  backBtn: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
-  title: { fontFamily: 'SpaceGrotesk_700Bold', fontSize: 20, color: '#0B1C30' },
-  tabs: { flexDirection: 'row', backgroundColor: '#FFFFFF', borderBottomWidth: 1, borderBottomColor: '#E2E8F0' },
-  tab: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 3, borderBottomColor: 'transparent' },
-  tabActive: { borderBottomColor: Colors.primary },
-  tabText: { fontFamily: 'Inter_600SemiBold', fontSize: 14, color: '#64748B' },
   scroll: { padding: 16, gap: 12, paddingBottom: 120 },
   empty: { fontFamily: 'Inter_400Regular', fontSize: 15, lineHeight: 22, color: '#475569', textAlign: 'center', marginTop: 48 },
   card: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 16, gap: 4, ...Shadows.subtle },

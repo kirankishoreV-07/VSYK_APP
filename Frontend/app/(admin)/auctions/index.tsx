@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { View, Text, ScrollView, StyleSheet, TouchableOpacity, RefreshControl, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { AppLogo } from '../../../components/AppLogo';
+import { AdminHeader, SectionTabs } from '../../../components/admin/ui';
 import Svg, { Path } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
@@ -180,11 +180,7 @@ export default function AdminAuctionsIndex() {
   return (
     <SafeAreaView style={st.container} edges={['top']}>
       {/* App Bar */}
-      <View style={st.appBar}>
-        <View style={st.appBarLeft}>
-          <AppLogo size={36} />
-          <Text style={st.appBarTitle}>Auctions</Text>
-        </View>
+      <AdminHeader title="Auctions" subtitle="Live, scheduled and finished">
         <TouchableOpacity
           style={[st.liveBtn, !live && st.liveBtnOff]}
           onPress={() => { Haptics.selectionAsync(); router.push(live ? { pathname: '/(admin)/auctions/live', params: { auctionId: live.id } } : '/(admin)/auctions/live'); }}
@@ -192,18 +188,14 @@ export default function AdminAuctionsIndex() {
           <View style={[st.liveDot, { backgroundColor: live ? '#FFFFFF' : '#94A3B8' }]} />
           <Text style={[st.liveBtnText, !live && { color: '#64748B' }]}>{live ? 'LIVE NOW' : 'No Live'}</Text>
         </TouchableOpacity>
-      </View>
+      </AdminHeader>
 
       {/* Tabs */}
-      <View style={st.tabs}>
-        {(['upcoming', 'history'] as const).map(t => (
-          <TouchableOpacity key={t} style={[st.tab, activeTab === t && st.tabActive]} onPress={() => { setActiveTab(t); Haptics.selectionAsync(); }}>
-            <Text style={[st.tabText, activeTab === t && st.tabTextActive]}>
-              {t === 'upcoming' ? `Upcoming  ${scheduledUpcoming.length > 0 ? `(${scheduledUpcoming.length})` : ''}` : 'History'}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+      <SectionTabs
+        active={activeTab}
+        onChange={setActiveTab}
+        tabs={[{ key: 'upcoming', label: 'Upcoming', count: scheduledUpcoming.length }, { key: 'history', label: 'History' }]}
+      />
 
       <ScrollView contentContainerStyle={st.scroll} showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"

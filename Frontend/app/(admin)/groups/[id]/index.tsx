@@ -25,6 +25,7 @@ import {
 } from '../../../../lib/auctionUtils';
 import { useAdminParentBack } from '../../../../lib/hooks/admin/useAdminParentBack';
 import ReportExport from '../../../../components/ReportExport';
+import { AdminHeader, Icon, ListRow, Section } from '../../../../components/admin/ui';
 import { DestructiveDeleteCard } from '../../../../components/admin/DestructiveDeleteCard';
 
 // ── Step3Review: extracted to avoid IIFE JSX parsing issues ──
@@ -848,36 +849,18 @@ export default function AdminGroupDetail() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      {/* Header */}
-      <View style={styles.appBar}>
-        <TouchableOpacity
-          style={styles.backBtn}
-          onPress={handleParentBack}
-          accessibilityRole="button"
-          accessibilityLabel="Back to chit groups"
-        >
-          <Svg width={24} height={24} viewBox="0 0 24 24" fill="#0F172A">
-            <Path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" />
-          </Svg>
-        </TouchableOpacity>
-        <AppLogo size={36} />
-        <View style={styles.headerTitleBox}>
-          <Text style={styles.appBarTitle} numberOfLines={1}>{group?.name || 'Group'}</Text>
-          <Text style={styles.appBarSubtitle}>{group?.group_code ? `${group.group_code} • ` : ''}{group?.duration_months || 0} Months</Text>
-        </View>
-        <View style={[styles.badge, { backgroundColor: group?.status === 'active' ? 'rgba(84,250,239,0.3)' : '#F1F5F9' }]}>
-          <Text style={[styles.badgeText, { color: group?.status === 'active' ? '#00716b' : '#64748B' }]}>
-            {(group?.status || 'ACTIVE').toUpperCase()}
-          </Text>
-        </View>
+      <AdminHeader
+        title={group?.name || 'Group'}
+        subtitle={[group?.group_code, `${group?.duration_months || 0} months`, (group?.status || 'active').replace(/^./, (c: string) => c.toUpperCase())].filter(Boolean).join(' · ')}
+        onBack={handleParentBack}
+        backLabel="Back to chit groups"
+      >
         {!!group?.id && (
           <ReportExport admin groupId={group.id} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-            <Svg width={22} height={22} viewBox="0 0 24 24" fill="#01789E">
-              <Path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
-            </Svg>
+            <Icon name="download" size={23} />
           </ReportExport>
         )}
-      </View>
+      </AdminHeader>
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
@@ -944,59 +927,22 @@ export default function AdminGroupDetail() {
           </View>
         </View>
 
-        {/* Enrollment Status */}
-        <View style={styles.enrollmentBlock}>
-          <View style={styles.healthCard}>
-            <View style={styles.healthLeft}>
-              <Text style={styles.healthTitle}>Enrollment Status</Text>
-              <Text style={styles.healthSub}>{totalShares} of {capacity} shares filled</Text>
-              <View style={{ marginTop: 12 }}>
-                <View style={styles.healthLegendRow}>
-                  <View style={[styles.legendDot, { backgroundColor: '#10B981' }]} />
-                  <Text style={styles.legendText}>Enrolled ({totalShares})</Text>
-                </View>
-                <View style={styles.healthLegendRow}>
-                  <View style={[styles.legendDot, { backgroundColor: '#F59E0B' }]} />
-                  <Text style={styles.legendText}>Available ({capacity - totalShares})</Text>
-                </View>
-              </View>
-            </View>
-            <View style={styles.progressCircle}>
-              <Svg width={100} height={100} viewBox="0 0 100 100">
-                <Circle cx="50" cy="50" r="40" stroke="#F1F5F9" strokeWidth="12" fill="none" />
-                <Circle cx="50" cy="50" r="40" stroke="#10B981" strokeWidth="12" fill="none"
-                  strokeDasharray="251" strokeDashoffset={String(251 - (totalShares / capacity) * 251)}
-                  strokeLinecap="round" transform="rotate(-90 50 50)" />
-              </Svg>
-              <View style={styles.circleInner}>
-                <Text style={styles.circleText}>{capacity > 0 ? Math.round((totalShares / capacity) * 100) : 0}%</Text>
-              </View>
-            </View>
-          </View>
-          <TouchableOpacity
-            style={styles.viewMembersBtn}
-            onPress={() => router.push(`/(admin)/groups/${id}/members`)}
-            activeOpacity={0.85}
-          >
-            <View style={styles.viewMembersBtnLeft}>
-              <Svg width={18} height={18} viewBox="0 0 24 24" fill="#01789E">
-                <Path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z" />
-              </Svg>
-              <View>
-                <Text style={styles.viewMembersBtnTitle}>View Enrolled Members</Text>
-                <Text style={styles.viewMembersBtnSub}>{members.length} member{members.length === 1 ? '' : 's'} · Tap for payment history</Text>
-              </View>
-            </View>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="#94A3B8">
-              <Path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z" />
-            </Svg>
-          </TouchableOpacity>
+        <View style={{ marginBottom: 24 }}>
+          <Section>
+            <ListRow
+              icon="account-group"
+              title="Members and payments"
+              detail={`${members.length} member${members.length === 1 ? '' : 's'} · ${totalShares} of ${capacity} shares filled${totalShares < capacity ? ` · ${capacity - totalShares} available` : ''}\nSee or record a member's payments`}
+              onPress={() => router.push(`/(admin)/groups/${id}/members`)}
+              last
+            />
+          </Section>
         </View>
 
         {/* Monthly Auctions Roadmap */}
         <View style={styles.auctionsSection}>
           <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionTitle}>Auction Roadmap</Text>
+            <Text style={styles.sectionTitle}>Auctions, month by month</Text>
             <View style={styles.roadmapBadge}>
               <Text style={styles.roadmapBadgeText}>
                 {group?.no_of_installments || group?.duration_months || 0} MONTHS

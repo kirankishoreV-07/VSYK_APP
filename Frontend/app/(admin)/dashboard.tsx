@@ -1,12 +1,11 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useCallback, useState, useEffect, useRef, useMemo } from 'react';
 import { View, Text, ScrollView, StyleSheet, TouchableOpacity, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { AppLogo } from '../../components/AppLogo';
 import Svg, { Path } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { supabase } from '../../lib/supabase';
 import { fetchAllRows } from '../../lib/fetchAllRows';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { formatPaise } from '../../lib/hooks/useDashboard';
 import {
   buildCollectionPieData,
@@ -22,6 +21,15 @@ import {
 import { filterScheduledUpcomingForTab } from '../../lib/auctionUtils';
 import { CollectionPieChart } from '../../components/admin/dashboard/CollectionPieChart';
 import { LoadErrorBanner } from '../../components/admin/LoadErrorBanner';
+import { AdminHeader, HeaderAction, Icon, ListRow, Section, type IconName } from '../../components/admin/ui';
+
+const SHORTCUTS: { label: string; icon: IconName; href: string }[] = [
+  { label: 'New customer', icon: 'account-plus', href: '/(admin)/customers?new=1' },
+  { label: 'New chit group', icon: 'plus-box-multiple-outline', href: '/(admin)/groups?new=1' },
+  { label: 'Reports', icon: 'chart-box-outline', href: '/(admin)/reports' },
+  { label: 'Staff and logins', icon: 'badge-account-outline', href: '/(admin)/collections/followups?staff=1' },
+];
+const todayIST = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
 
 export default function AdminDashboard() {
   const router = useRouter();
@@ -38,6 +46,22 @@ export default function AdminDashboard() {
   const [pieData, setPieData] = useState<CollectionPieData>(EMPTY_COLLECTION_PIE_DATA);
   const [refreshing, setRefreshing] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [attention, setAttention] = useState({ followups: 0, staffMoney: 0, live: 0, deletions: 0 });
+
+  // Recounted whenever Home is opened, so it is right after work elsewhere.
+  useFocusEffect(useCallback(() => {
+    let cancelled = false;
+    const count = { count: 'exact' as const, head: true };
+    void Promise.all([
+      supabase.from('collection_followups').select('id', count).eq('follow_up_date', todayIST()).neq('status', 'collected'),
+      supabase.from('staff_collections').select('id', count).eq('status', 'pending'),
+      supabase.from('auctions').select('id', count).eq('status', 'live'),
+      supabase.from('customers').select('id', count).not('deletion_requested_at', 'is', null).is('deletion_processed_at', null),
+    ]).then(([followups, staffMoney, live, deletions]) => {
+      if (!cancelled) setAttention({ followups: followups.count ?? 0, staffMoney: staffMoney.count ?? 0, live: live.count ?? 0, deletions: deletions.count ?? 0 });
+    });
+    return () => { cancelled = true; };
+  }, []));
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const fetchDashboardData = async () => {
@@ -169,13 +193,9 @@ export default function AdminDashboard() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      {/* Top App Bar */}
-      <View style={styles.appBar}>
-        <View style={styles.appBarLeft}>
-          <AppLogo size={36} />
-          <Text style={styles.appBarTitle}>VSYK CHITS</Text>
-        </View>
-      </View>
+      <AdminHeader title="Home" subtitle={new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}>
+        <HeaderAction icon="cog-outline" label="Settings" onPress={() => router.push('/(admin)/settings')} />
+      </AdminHeader>
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
@@ -183,98 +203,82 @@ export default function AdminDashboard() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#005E7D" />}
       >
         <LoadErrorBanner visible={loadFailed} onRetry={() => { void onRefresh(); }} />
-        {/* Quick Actions */}
-        <View style={styles.quickActions}>
-          <TouchableOpacity
-            style={[styles.actionBtn, styles.actionBtnPrimary]}
-            onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); router.push('/(admin)/customers'); }}
-          >
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="#FFFFFF">
-              <Path d="M15 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm-9-2V7H4v3H1v2h3v3h2v-3h3v-2H6zm9 4c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
-            </Svg>
-            <Text style={styles.actionBtnPrimaryText}>New Customer</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.actionBtn, styles.actionBtnSecondary]}
-            onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); router.push('/(admin)/groups'); }}
-          >
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="#006A65">
-              <Path d="M4 10h3v7H4zM10.5 10h3v7h-3zM2 19h20v3H2zM17 10h3v7h-3zM12 1L2 6v2h20V6z" />
-            </Svg>
-            <Text style={styles.actionBtnSecondaryText}>Chit Groups</Text>
-          </TouchableOpacity>
+
+        <Section title="Needs your attention">
+          <ListRow
+            icon="phone-in-talk-outline"
+            title="Today's follow-ups"
+            detail="Customers to call about unpaid dues"
+            pill={attention.followups ? { label: String(attention.followups), tone: 'bad' } : undefined}
+            onPress={() => router.push('/(admin)/collections/followups')}
+          />
+          <ListRow
+            icon="cash-check"
+            title="Staff collections to confirm"
+            detail={attention.staffMoney ? 'Money reported by your staff' : 'Nothing is waiting'}
+            pill={attention.staffMoney ? { label: String(attention.staffMoney), tone: 'warn' } : undefined}
+            onPress={() => router.push('/(admin)/collections/approvals' as any)}
+            last={!attention.live && !attention.deletions}
+          />
+          {attention.live > 0 && (
+            <ListRow
+              icon="gavel"
+              title="Auctions live now"
+              detail="Bidding is open"
+              pill={{ label: String(attention.live), tone: 'good' }}
+              onPress={() => router.push('/(admin)/auctions')}
+              last={!attention.deletions}
+            />
+          )}
+          {attention.deletions > 0 && (
+            <ListRow
+              icon="account-remove-outline"
+              title="Account deletion requests"
+              detail="Customers who asked to be deleted"
+              pill={{ label: String(attention.deletions), tone: 'bad' }}
+              onPress={() => router.push('/(admin)/deletion-requests')}
+              last
+            />
+          )}
+        </Section>
+
+        <View style={{ gap: 8 }}>
+          <Text style={styles.blockTitle} accessibilityRole="header">Shortcuts</Text>
+          <View style={styles.shortcuts}>
+            {SHORTCUTS.map((item) => (
+              <TouchableOpacity
+                key={item.label}
+                style={styles.shortcut}
+                onPress={() => { Haptics.selectionAsync(); router.push((item.href + (item.href.includes('?') ? `&at=${Date.now()}` : '')) as any); }}
+                accessibilityRole="button"
+                accessibilityLabel={item.label}
+              >
+                <Icon name={item.icon} size={24} />
+                <Text style={styles.shortcutText}>{item.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
         </View>
 
-        <TouchableOpacity
-          style={styles.followupsCard}
-          onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); router.push('/(admin)/collections/followups'); }}
-        >
-          <View style={{ flex: 1 }}>
-            <Text style={styles.followupsTitle}>Collections Follow-ups</Text>
-            <Text style={styles.followupsSub}>Today's overdue/pending customers, ready to call</Text>
+        <View style={{ gap: 8 }}>
+          <Text style={styles.blockTitle} accessibilityRole="header">Business overview</Text>
+          <View style={styles.aum}>
+            <Text style={styles.aumLabel}>Total chit value</Text>
+            <Text testID="dashboard-total-aum" style={styles.aumValue} numberOfLines={1} adjustsFontSizeToFit>{formatRupees(metrics.totalAUM)}</Text>
+            <Text style={styles.aumLabel}>All chit groups</Text>
           </View>
-          <Text style={{ fontSize: 20, color: '#005E7D' }}>{'→'}</Text>
-        </TouchableOpacity>
-
-        {/* Bento KPI Grid */}
-        <View style={styles.bentoGrid}>
-          {/* Total AUM */}
-          <View style={[styles.card, styles.cardFull, styles.blueTintShadow]}>
-            <View style={styles.cardHeader}>
-              <Text style={styles.cardLabel}>TOTAL AUM</Text>
-              <View style={styles.iconBoxPrimary}>
-                <Svg width={20} height={20} viewBox="0 0 24 24" fill="#005E7D">
-                  <Path d="M21 18v1c0 1.1-.9 2-2 2H5c-1.11 0-2-.9-2-2V5c0-1.1.89-2 2-2h14c1.1 0 2 .9 2 2v1h-9c-1.11 0-2 .9-2 2v8c0 1.1.89 2 2 2h9zm-9-2h10V8H12v8zm4-2.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z" />
-                </Svg>
-              </View>
-            </View>
-            <Text testID="dashboard-total-aum" style={styles.headlineLg}>{formatRupees(metrics.totalAUM)}</Text>
-            <View style={styles.trendRow}>
-              <Svg width={14} height={14} viewBox="0 0 24 24" fill="#006A65">
-                <Path d="M16 6l2.29 2.29-4.88 4.88-4-4L2 16.59 3.41 18l6-6 4 4 6.3-6.29L22 12V6z" />
-              </Svg>
-              <Text style={styles.trendText}>All chit groups</Text>
-            </View>
-          </View>
-
-          {/* Active Members */}
-          <View style={[styles.card, styles.cardHalf]}>
-            <Text style={styles.cardLabel}>CUSTOMERS</Text>
-            <Text testID="dashboard-customers" style={styles.headlineMd}>{metrics.members.toLocaleString('en-IN')}</Text>
-            <View style={styles.progressBarBg}>
-              <View style={[styles.progressBarFill, { width: '100%', backgroundColor: '#006A65' }]} />
-            </View>
-          </View>
-
-          {/* Monthly Collection */}
-          <View style={[styles.card, styles.cardHalf]}>
-            <Text style={styles.cardLabel}>COLLECTION</Text>
-            <Text testID="dashboard-collection" style={styles.headlineMd}>{formatPaise(metrics.collection)}</Text>
-            <View style={styles.trendRow}>
-              <Svg width={14} height={14} viewBox="0 0 24 24" fill="#005E7D">
-                <Path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z" />
-              </Svg>
-              <Text style={styles.trendTextPrimary}>TOTAL DEPOSITS</Text>
-            </View>
-          </View>
-
-          {/* Pending Auctions */}
-          <View style={[styles.card, styles.cardHalf]}>
-            <Text style={styles.cardLabel}>AUCTIONS</Text>
-            <Text testID="dashboard-auctions" style={styles.headlineMd}>{metrics.auctions}</Text>
-            <Text style={styles.subtitleItalic}>Active/Upcoming</Text>
-          </View>
-
-          {/* Dividend Payouts */}
-          <View style={[styles.card, styles.cardHalf]}>
-            <Text style={styles.cardLabel}>DIVIDENDS</Text>
-            <Text testID="dashboard-dividends" style={styles.headlineMd}>{formatPaise(metrics.dividends)}</Text>
-            <View style={styles.trendRow}>
-              <Svg width={14} height={14} viewBox="0 0 24 24" fill="#006A65">
-                <Path d="M11.8 10.9c-2.27-.59-3-1.2-3-2.15 0-1.09 1.01-1.85 2.7-1.85 1.78 0 2.44.85 2.5 2.1h2.21c-.07-1.72-1.12-3.3-3.21-3.81V3h-3v2.16c-1.94.42-3.5 1.68-3.5 3.61 0 2.31 1.91 3.46 4.7 4.13 2.5.6 3 1.48 3 2.41 0 .69-.49 1.79-2.7 1.79-2.06 0-2.87-.92-2.98-2.1h-2.2c.12 2.19 1.76 3.42 3.68 3.83V21h3v-2.15c1.95-.37 3.5-1.5 3.5-3.55 0-2.84-2.43-3.81-4.7-4.4z" />
-              </Svg>
-              <Text style={styles.trendTextSecondary}>PROCESSED</Text>
-            </View>
+          <View style={styles.tiles}>
+            {([
+              ['Customers', metrics.members.toLocaleString('en-IN'), 'dashboard-customers', '/(admin)/customers'],
+              ['Collected', formatPaise(metrics.collection), 'dashboard-collection', '/(admin)/reports'],
+              ['Live and scheduled auctions', String(metrics.auctions), 'dashboard-auctions', '/(admin)/auctions'],
+              ['Dividends given', formatPaise(metrics.dividends), 'dashboard-dividends', '/(admin)/reports'],
+            ] as const).map(([label, value, id, href]) => (
+              <TouchableOpacity key={id} style={styles.tile} onPress={() => router.push(href as any)} accessibilityRole="button" accessibilityLabel={`${label}, ${value}`}>
+                <Text style={styles.tileLabel}>{label}</Text>
+                <Text testID={id} style={styles.tileValue} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
+              </TouchableOpacity>
+            ))}
           </View>
         </View>
 
@@ -321,7 +325,7 @@ export default function AdminDashboard() {
 
         <View style={styles.activitySection}>
           <View style={styles.activityHeaderRow}>
-            <Text style={styles.activityTitle}>Live Activity</Text>
+            <Text style={styles.activityTitle}>Recent activity</Text>
             {todayActivityCount > 0 && (
               <View style={styles.activityTodayBadge}>
                 <Text style={styles.activityTodayBadgeText}>{todayActivityCount} today</Text>
@@ -358,8 +362,8 @@ export default function AdminDashboard() {
                       {' · '}{formatRelativeTime(activity.created_at)}
                     </Text>
                   </View>
-                  <Text style={[styles.activityAmount, { color: activity.type === 'credit' ? '#006A65' : '#BA1A1A' }]}>
-                    {activity.type === 'credit' ? '+' : '-'}{formatPaise(activity.amount)}
+                  <Text style={[styles.activityAmount, { color: activity.type === 'credit' ? '#006A65' : '#475569' }]}>
+                    {formatPaise(activity.amount)}
                   </Text>
                 </View>
               ))}
@@ -427,9 +431,24 @@ const styles = StyleSheet.create({
     borderRadius: 20,
   },
   scrollContent: {
-    padding: 20,
+    padding: 16,
+    gap: 20,
     paddingBottom: 120, // space for tab bar
   },
+  blockTitle: { fontFamily: 'SpaceGrotesk_700Bold', fontSize: 17, color: '#0B1C30' },
+  shortcuts: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  shortcut: {
+    flexGrow: 1, flexBasis: '46%', minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14,
+    borderRadius: 14, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E7EDF3',
+  },
+  shortcutText: { flex: 1, fontFamily: 'Inter_600SemiBold', fontSize: 14, color: '#0B1C30' },
+  aum: { padding: 18, borderRadius: 16, backgroundColor: '#005E7D', gap: 2 },
+  aumLabel: { fontFamily: 'Inter_500Medium', fontSize: 13, color: '#D3EEF7' },
+  aumValue: { fontFamily: 'SpaceGrotesk_700Bold', fontSize: 30, color: '#FFFFFF' },
+  tiles: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  tile: { flexGrow: 1, flexBasis: '46%', padding: 14, gap: 3, borderRadius: 14, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E7EDF3' },
+  tileLabel: { fontFamily: 'Inter_500Medium', fontSize: 12.5, color: '#475569' },
+  tileValue: { fontFamily: 'SpaceGrotesk_700Bold', fontSize: 20, color: '#0B1C30' },
   quickActions: {
     flexDirection: 'row',
     gap: 12,

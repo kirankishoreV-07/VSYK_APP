@@ -5,11 +5,9 @@ import {
     Text,
     StyleSheet,
     TouchableOpacity,
-    ScrollView,
     Alert,
     useWindowDimensions,
 } from 'react-native';
-import Svg, { Path } from 'react-native-svg';
 import type { ChitMember, PaymentSchedule, Transaction, Auction, CashCollection, AuctionPrizeSettlement } from './types';
 import {
     formatPaise,
@@ -18,14 +16,16 @@ import {
     exportToCSV,
     generateCSVFilename,
     getCycleDueAmount,
+    paymentMethodLabel,
 } from './utils';
 import { getCashCycleDueAmount, participationShareOf, scaleCyclesToShare } from '../../../lib/chitPayments';
-import { getMemberWonAuctionNumbers, WINNER_HIGHLIGHT } from '../../../lib/auctionWinner';
+import { getMemberWonAuctionNumbers } from '../../../lib/auctionWinner';
 import { shareCsvFile } from '../../../lib/csvExport';
-import { AdminColors, softElevation } from './adminStyles';
+import { AdminColors } from './adminStyles';
+import { Chips, Empty, Icon, InfoRow, Pill, Section, type Tone } from '../ui';
 
 type StatusFilter = 'All' | 'Paid' | 'Pending' | 'Overdue' | 'Partial';
-type MethodFilter = 'All' | 'UPI' | 'Bank Transfer' | 'Cash' | 'Online';
+type MethodFilter = 'All' | 'Recorded by office' | 'UPI' | 'Bank Transfer' | 'Cash' | 'Cheque' | 'Online';
 
 interface PaymentRowData {
     schedule: PaymentSchedule;
@@ -58,19 +58,12 @@ interface PaymentHistoryTabProps {
     onDeleteCash: (collection: CashCollection) => void;
 }
 
-const PAGE_SIZE = 5;
+const PAGE_SIZE = 12;
 const ROADMAP_COLS = 6;
-const H_PAD = 40;
+const H_PAD = 68;
 const GRID_GAP = 8;
 
-function getMethodFromTxs(txs: Transaction[]): string {
-    if (txs.length === 0) return '—';
-    const notes = (txs[0].notes || '').toLowerCase();
-    if (notes.includes('upi')) return 'UPI';
-    if (notes.includes('cash')) return 'Cash';
-    if (notes.includes('bank')) return 'Bank Transfer';
-    return 'Online';
-}
+const getMethodFromTxs = (txs: Transaction[]) => (txs.length ? paymentMethodLabel(txs[0]) : '—');
 
 function getRoadmapStatus(row: PaymentRowData): 'paid' | 'partial' | 'overdue' | 'future' {
     if (!row.dueKnown || row.status === 'Pending') return 'future';
@@ -78,57 +71,6 @@ function getRoadmapStatus(row: PaymentRowData): 'paid' | 'partial' | 'overdue' |
     if (row.status === 'Partial') return 'partial';
     if (row.isOverdue) return 'overdue';
     return 'future';
-}
-
-function FilterSelect({
-    label,
-    value,
-    options,
-    onChange,
-}: {
-    label: string;
-    value: string;
-    options: string[];
-    onChange: (v: string) => void;
-}) {
-    const [open, setOpen] = useState(false);
-    const display = value === 'All' ? `${label}: All` : value;
-
-    return (
-        <View style={styles.filterSelectWrap}>
-            <TouchableOpacity style={styles.filterSelect} onPress={() => setOpen(!open)} activeOpacity={0.85}>
-                <Text style={styles.filterSelectText} numberOfLines={1}>
-                    {display}
-                </Text>
-                <Svg width={18} height={18} viewBox="0 0 24 24" fill={AdminColors.slate400}>
-                    <Path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z" />
-                </Svg>
-            </TouchableOpacity>
-            {open && (
-                <View style={styles.filterDropdown}>
-                    {options.map((opt) => (
-                        <TouchableOpacity
-                            key={opt}
-                            style={[styles.filterOption, value === opt && styles.filterOptionActive]}
-                            onPress={() => {
-                                onChange(opt);
-                                setOpen(false);
-                            }}
-                        >
-                            <Text
-                                style={[
-                                    styles.filterOptionText,
-                                    value === opt && styles.filterOptionTextActive,
-                                ]}
-                            >
-                                {opt === 'All' ? `${label}: All` : opt}
-                            </Text>
-                        </TouchableOpacity>
-                    ))}
-                </View>
-            )}
-        </View>
-    );
 }
 
 export function PaymentHistoryTab({
@@ -149,9 +91,9 @@ export function PaymentHistoryTab({
     const [page, setPage] = useState(0);
     const [expandedMonth, setExpandedMonth] = useState<number | null>(null);
 
-    const cellSize = Math.floor(
+    const cellSize = Math.min(52, Math.floor(
         (screenWidth - H_PAD - GRID_GAP * (ROADMAP_COLS - 1)) / ROADMAP_COLS,
-    );
+    ));
 
     const isUnaccounted = membership.chit_groups.accounting_type === 'unaccounted';
     const share = participationShareOf(membership);
@@ -294,14 +236,7 @@ export function PaymentHistoryTab({
                 if (year !== yearFilter) return false;
             }
 
-            if (methodFilter !== 'All') {
-                const m = row.method.toLowerCase();
-                if (methodFilter === 'UPI' && !m.includes('upi')) return false;
-                if (methodFilter === 'Cash' && !m.includes('cash')) return false;
-                if (methodFilter === 'Bank Transfer' && !m.includes('bank')) return false;
-                if (methodFilter === 'Online' && (m.includes('cash') || m.includes('upi') || m.includes('bank')))
-                    return false;
-            }
+            if (methodFilter !== 'All' && (row.netPaid <= 0 || row.method !== methodFilter)) return false;
 
             return true;
         });
@@ -346,787 +281,167 @@ export function PaymentHistoryTab({
         }
     };
 
-    const groupCode =
-        membership.chit_groups.name.match(/[A-Z]\d+/)?.[0] ||
-        membership.ticket_number ||
-        formatPaise(membership.chit_groups.value).replace('₹', '');
-
     if (schedules.length === 0) {
-        return (
-            <View style={styles.emptyState}>
-                <Text style={styles.emptyTitle}>No Payment Schedules</Text>
-                <Text style={styles.emptyText}>
-                    Payment schedules for this group have not been generated yet.
-                </Text>
-            </View>
-        );
+        return <Section><Empty text="Payment schedules for this chit have not been generated yet." /></Section>;
     }
 
+    const setFilter = <T,>(set: (value: T) => void) => (value: T) => { set(value); setPage(0); };
+    const methods = METHODS.filter((m) => m === 'All' || paymentRows.some((r) => r.netPaid > 0 && r.method === m));
+
     return (
-        <View style={styles.root}>
-            {/* Payment Roadmap */}
-            <View style={styles.roadmapCard}>
-                <View style={styles.roadmapHeaderRow}>
-                    <Text style={styles.roadmapTitle}>Payment Roadmap</Text>
-                    <Text style={styles.roadmapSubtitle}>
-                        {groupCode} ({membership.chit_groups.duration_months} Months)
-                    </Text>
-                </View>
-
-                <View style={styles.legendRow}>
-                    {[
-                        { color: AdminColors.secondary, label: 'Paid' },
-                        { color: '#FACC15', label: 'Partial' },
-                        { color: '#BA1A1A', label: 'Overdue' },
-                        { color: AdminColors.slate200, label: 'Future' },
-                    ].map((item) => (
-                        <View key={item.label} style={styles.legendItem}>
-                            <View style={[styles.legendDot, { backgroundColor: item.color }]} />
-                            <Text style={styles.legendText}>{item.label}</Text>
-                        </View>
-                    ))}
-                </View>
-
+        <View style={{ gap: 18 }}>
+            <Section title="Month by month" hint={`${paidCount} of ${paymentRows.length} months paid`}>
                 <View style={styles.roadmapGrid}>
                     {paymentRows.map((row) => {
-                        const roadmapStatus = getRoadmapStatus(row);
+                        const status = getRoadmapStatus(row);
                         const isWinner = row.isWonMonth && row.status === 'Full';
-
                         return (
-                            <View
+                            <TouchableOpacity
                                 key={row.schedule.id}
-                                style={[
-                                    styles.roadmapCell,
-                                    { width: cellSize, height: cellSize },
-                                    roadmapStatus === 'paid' && styles.roadmapPaid,
-                                    roadmapStatus === 'partial' && styles.roadmapPartial,
-                                    roadmapStatus === 'overdue' && styles.roadmapOverdue,
-                                    roadmapStatus === 'future' && styles.roadmapFuture,
-                                    isWinner && styles.roadmapWinner,
-                                ]}
+                                onPress={() => {
+                                    setStatusFilter('All'); setYearFilter('All'); setMethodFilter('All');
+                                    setPage(Math.floor(paymentRows.indexOf(row) / PAGE_SIZE));
+                                    setExpandedMonth(row.schedule.month_number);
+                                }}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Month ${row.schedule.month_number}, ${status === 'future' ? 'not due yet' : status}${isWinner ? ', won auction' : ''}`}
+                                style={[styles.roadmapCell, { width: cellSize, height: cellSize }, styles[status], isWinner && styles.roadmapWinner]}
                             >
-                                {roadmapStatus === 'paid' ? (
-                                    <Svg width={12} height={12} viewBox="0 0 24 24" fill="#FFFFFF">
-                                        <Path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" />
-                                    </Svg>
-                                ) : (
-                                    <Text
-                                        style={[
-                                            styles.roadmapCellText,
-                                            roadmapStatus === 'partial' && { color: '#A16207' },
-                                            roadmapStatus === 'overdue' && { color: '#BA1A1A' },
-                                            roadmapStatus === 'future' && { color: AdminColors.slate400 },
-                                        ]}
-                                    >
-                                        {row.schedule.month_number}
-                                    </Text>
-                                )}
-                                {isWinner && (
-                                    <View style={styles.roadmapWinnerBadge}>
-                                        <Text style={styles.roadmapWinnerText}>W</Text>
-                                    </View>
-                                )}
-                            </View>
+                                {status === 'paid'
+                                    ? <Icon name="check-bold" size={14} color="#FFFFFF" />
+                                    : <Text style={[styles.roadmapCellText, { color: ROADMAP_TEXT[status] }]}>{row.schedule.month_number}</Text>}
+                            </TouchableOpacity>
                         );
                     })}
                 </View>
-            </View>
-
-            {/* Filters — Stitch dropdown row */}
-            <View style={styles.filtersCard}>
-                <View style={styles.filtersRow}>
-                    <FilterSelect
-                        label="Status"
-                        value={statusFilter}
-                        options={['All', 'Paid', 'Partial', 'Pending', 'Overdue']}
-                        onChange={(v) => {
-                            setStatusFilter(v as StatusFilter);
-                            setPage(0);
-                        }}
-                    />
-                    <FilterSelect
-                        label="Year"
-                        value={yearFilter}
-                        options={['All', ...availableYears]}
-                        onChange={(v) => {
-                            setYearFilter(v);
-                            setPage(0);
-                        }}
-                    />
+                <View style={styles.legendRow}>
+                    {([['paid', 'Paid'], ['partial', 'Part paid'], ['overdue', 'Overdue'], ['future', 'Not due yet']] as const).map(([key, label]) => (
+                        <View key={key} style={styles.legendItem}>
+                            <View style={[styles.legendDot, styles[key]]} />
+                            <Text style={styles.legendText}>{label}</Text>
+                        </View>
+                    ))}
                 </View>
-                <View style={styles.filtersRow}>
-                    <FilterSelect
-                        label="Method"
-                        value={methodFilter}
-                        options={['All', 'UPI', 'Bank Transfer', 'Cash', 'Online']}
-                        onChange={(v) => {
-                            setMethodFilter(v as MethodFilter);
-                            setPage(0);
-                        }}
+            </Section>
+
+            <Section title="Payment details" hint="Tap a month for the full details">
+                <View style={{ paddingVertical: 10, gap: 8 }}>
+                    <Chips<StatusFilter>
+                        active={statusFilter}
+                        onChange={setFilter(setStatusFilter)}
+                        options={(['All', 'Paid', 'Partial', 'Pending', 'Overdue'] as const).map((key) => ({ key, label: key === 'Partial' ? 'Part paid' : key }))}
                     />
-                    <ReportExport admin membershipId={membership.id} csv={handleExport} style={styles.exportBtn}>
-                        <Svg width={18} height={18} viewBox="0 0 24 24" fill={AdminColors.primaryContainer}>
-                            <Path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
-                        </Svg>
-                        <Text style={styles.exportBtnText}>PDF / CSV</Text>
-                    </ReportExport>
+                    {availableYears.length > 1 && (
+                        <Chips active={yearFilter} onChange={setFilter(setYearFilter)} options={['All', ...availableYears].map((key) => ({ key, label: key === 'All' ? 'All years' : key }))} />
+                    )}
+                    {methods.length > 2 && (
+                        <Chips<MethodFilter> active={methodFilter} onChange={setFilter(setMethodFilter)} options={methods.map((key) => ({ key, label: key === 'All' ? 'All methods' : key }))} />
+                    )}
                 </View>
-            </View>
-
-            {/* Payment cycles — mobile-friendly cards */}
-            <View style={styles.tableCard}>
-                <View style={styles.tableHeadRow}>
-                    <Text style={styles.tableHeadText}>Cycle</Text>
-                    <Text style={styles.tableHeadText}>Due Date</Text>
-                    <Text style={[styles.tableHeadText, styles.tableHeadRight]}>Net Due</Text>
-                </View>
-
-                {pageRows.length === 0 ? (
-                    <View style={styles.noResults}>
-                        <Text style={styles.noResultsText}>No payments match the selected filters</Text>
-                    </View>
-                ) : (
-                    pageRows.map((row) => {
-                        const isExpanded = expandedMonth === row.schedule.month_number;
-                        const displayStatus =
-                            row.isWonMonth && row.status === 'Full'
-                                ? 'Won Cycle'
-                                : row.status === 'Full'
-                                  ? 'Paid'
-                                  : row.status === 'Pending'
-                                    ? 'Pending'
-                                    : row.isOverdue
-                                      ? 'Overdue'
-                                      : row.status;
-
-                        return (
-                            <View key={row.schedule.id}>
-                                <TouchableOpacity
-                                    style={[
-                                        styles.cycleCard,
-                                        row.isWonMonth && row.status === 'Full' && styles.cycleCardWinner,
-                                    ]}
-                                    onPress={() =>
-                                        setExpandedMonth(isExpanded ? null : row.schedule.month_number)
-                                    }
-                                    activeOpacity={0.9}
-                                >
-                                    <View style={styles.cycleCardTop}>
-                                        <View style={styles.cycleLeft}>
-                                            <Text style={styles.cycleNumber}>
-                                                #{String(row.schedule.month_number).padStart(2, '0')}
-                                            </Text>
-                                            {row.isWonMonth && (
-                                                <View style={styles.winnerPill}>
-                                                    <Text style={styles.winnerPillText}>WINNER</Text>
-                                                </View>
-                                            )}
-                                        </View>
-                                        <View
-                                            style={[
-                                                styles.statusBadge,
-                                                displayStatus === 'Paid' && styles.statusPaid,
-                                                displayStatus === 'Won Cycle' && styles.statusWon,
-                                                displayStatus === 'Overdue' && styles.statusOverdue,
-                                                displayStatus === 'Partial' && styles.statusPartial,
-                                            ]}
-                                        >
-                                            <Text
-                                                style={[
-                                                    styles.statusBadgeText,
-                                                    displayStatus === 'Paid' && { color: AdminColors.secondary },
-                                                    displayStatus === 'Won Cycle' && { color: '#A16207' },
-                                                    displayStatus === 'Overdue' && { color: '#BA1A1A' },
-                                                    displayStatus === 'Partial' && { color: '#A16207' },
-                                                ]}
-                                            >
-                                                {displayStatus.toUpperCase()}
-                                            </Text>
-                                        </View>
-                                    </View>
-
-                                    <View style={styles.cycleCardGrid}>
-                                        <View style={styles.cycleField}>
-                                            <Text style={styles.fieldLabel}>Due Date</Text>
-                                            <Text style={styles.fieldValue}>
-                                                {formatDateIST(row.schedule.due_date)}
-                                            </Text>
-                                        </View>
-                                        <View style={styles.cycleField}>
-                                            <Text style={styles.fieldLabel}>Net Due</Text>
-                                            <Text style={[styles.fieldValue, styles.fieldValueBold]}>
-                                                {row.dueKnown ? formatPaise(row.schedule.amount) : '—'}
-                                            </Text>
-                                            {row.isWonMonth && row.dueKnown && (
-                                                <Text style={styles.prizeAdjusted}>After dividend</Text>
-                                            )}
-                                        </View>
-                                        <View style={styles.cycleField}>
-                                            <Text style={styles.fieldLabel}>Paid On</Text>
-                                            <Text style={styles.fieldValue}>
-                                                {row.paidOn ? formatDateIST(row.paidOn) : '—'}
-                                            </Text>
-                                        </View>
-                                        <View style={styles.cycleField}>
-                                            <Text style={styles.fieldLabel}>Method</Text>
-                                            <Text style={styles.fieldValue}>{row.method}</Text>
-                                        </View>
-                                    </View>
-
-                                    {row.isLate && (
-                                        <Text style={styles.lateSubtext}>Late ({row.daysLate} days)</Text>
-                                    )}
-                                </TouchableOpacity>
-
-                                {isExpanded && (
-                                    <View style={styles.expandedPanel}>
-                                        <View style={styles.detailRow}>
-                                            <Text style={styles.detailLabel}>Amount Paid</Text>
-                                            <Text style={[styles.detailValue, { color: '#16A34A' }]}>
-                                                {formatPaise(row.netPaid)}
-                                            </Text>
-                                        </View>
-                                        <View style={styles.detailRow}>
-                                            <Text style={styles.detailLabel}>Remaining</Text>
-                                            <Text
-                                                style={[
-                                                    styles.detailValue,
-                                                    { color: row.remaining > 0 ? '#BA1A1A' : '#16A34A' },
-                                                ]}
-                                            >
-                                                {formatPaise(row.remaining)}
-                                            </Text>
-                                        </View>
-                                        {isUnaccounted && row.cashCollection && (
-                                            <View style={styles.cashActions}>
-                                                <TouchableOpacity
-                                                    style={styles.cashActionBtn}
-                                                    onPress={() => onEditCash(row.cashCollection!)}
-                                                >
-                                                    <Text style={styles.cashActionText}>Edit Cash</Text>
-                                                </TouchableOpacity>
-                                                <TouchableOpacity
-                                                    style={[styles.cashActionBtn, styles.cashDeleteBtn]}
-                                                    onPress={() => onDeleteCash(row.cashCollection!)}
-                                                >
-                                                    <Text style={[styles.cashActionText, { color: '#BA1A1A' }]}>
-                                                        Delete
-                                                    </Text>
-                                                </TouchableOpacity>
-                                            </View>
-                                        )}
-                                        {!isUnaccounted &&
-                                            row.completedTxs.map((tx) => (
-                                                <View key={tx.id} style={styles.txMiniRow}>
-                                                    <Text style={styles.txMiniDate}>
-                                                        {formatDateTimeIST(tx.transaction_date)}
-                                                    </Text>
-                                                    <Text style={styles.txMiniAmount}>
-                                                        {formatPaise(tx.amount)}
-                                                    </Text>
-                                                </View>
-                                            ))}
-                                    </View>
-                                )}
-                            </View>
-                        );
-                    })
-                )}
-
-                <View style={styles.pagination}>
-                    <Text style={styles.paginationText}>
-                        Showing {filteredRows.length === 0 ? 0 : currentPage * PAGE_SIZE + 1} to{' '}
-                        {Math.min((currentPage + 1) * PAGE_SIZE, filteredRows.length)} of {paidCount} paid
-                        cycles
-                    </Text>
-                    <View style={styles.paginationBtns}>
-                        <TouchableOpacity
-                            style={[styles.pageBtn, currentPage === 0 && styles.pageBtnDisabled]}
-                            onPress={() => setPage(Math.max(0, currentPage - 1))}
-                            disabled={currentPage === 0}
-                        >
-                            <Svg width={16} height={16} viewBox="0 0 24 24" fill={AdminColors.slate400}>
-                                <Path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z" />
-                            </Svg>
-                        </TouchableOpacity>
-                        {Array.from({ length: Math.min(totalPages, 3) }, (_, i) => (
+                {pageRows.length === 0 && <Empty text="No months match these filters." />}
+                {pageRows.map((row, index) => {
+                    const month = row.schedule.month_number;
+                    const isExpanded = expandedMonth === month;
+                    const pill: { label: string; tone: Tone } =
+                        row.status === 'Full' ? { label: 'Paid', tone: 'good' }
+                            : !row.dueKnown ? { label: 'Awaiting auction', tone: 'muted' }
+                                : row.status === 'Partial' ? { label: row.isOverdue ? 'Part paid, overdue' : 'Part paid', tone: 'warn' }
+                                    : row.isOverdue ? { label: 'Overdue', tone: 'bad' } : { label: 'Due', tone: 'info' };
+                    return (
+                        <View key={row.schedule.id}>
                             <TouchableOpacity
-                                key={i}
-                                style={[styles.pageBtn, currentPage === i && styles.pageBtnActive]}
-                                onPress={() => setPage(i)}
+                                style={[styles.month, (isExpanded || index === pageRows.length - 1) && { borderBottomWidth: 0 }]}
+                                onPress={() => setExpandedMonth(isExpanded ? null : month)}
+                                accessibilityRole="button"
+                                accessibilityState={{ expanded: isExpanded }}
                             >
-                                <Text
-                                    style={[
-                                        styles.pageBtnText,
-                                        currentPage === i && styles.pageBtnTextActive,
-                                    ]}
-                                >
-                                    {i + 1}
-                                </Text>
+                                <View style={{ flex: 1, gap: 2 }}>
+                                    <Text style={styles.monthTitle}>Month {month}{row.isWonMonth ? ' · Won auction' : ''}</Text>
+                                    <Text style={styles.monthSub}>
+                                        {row.netPaid > 0 && row.paidOn
+                                            ? `${formatPaise(row.netPaid)} paid on ${formatDateIST(row.paidOn)}`
+                                            : `Due ${formatDateIST(row.schedule.due_date)}`}
+                                    </Text>
+                                </View>
+                                <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                                    <Text style={styles.monthTitle}>{row.dueKnown ? formatPaise(row.schedule.amount) : '—'}</Text>
+                                    <Pill {...pill} />
+                                </View>
+                                <Icon name={isExpanded ? 'chevron-up' : 'chevron-down'} color="#94A3B8" />
                             </TouchableOpacity>
-                        ))}
-                        <TouchableOpacity
-                            style={[styles.pageBtn, currentPage >= totalPages - 1 && styles.pageBtnDisabled]}
-                            onPress={() => setPage(Math.min(totalPages - 1, currentPage + 1))}
-                            disabled={currentPage >= totalPages - 1}
-                        >
-                            <Svg width={16} height={16} viewBox="0 0 24 24" fill={AdminColors.slate400}>
-                                <Path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
-                            </Svg>
+                            {isExpanded && (
+                                <View style={styles.expanded}>
+                                    <InfoRow label="Due date" value={formatDateIST(row.schedule.due_date)} />
+                                    <InfoRow label="Instalment" value={row.dueKnown ? formatPaise(row.schedule.amount) : 'Set after the auction'} />
+                                    <InfoRow label="Amount paid" value={formatPaise(row.netPaid)} tone="good" />
+                                    <InfoRow label="Remaining" value={row.dueKnown ? formatPaise(row.remaining) : '—'} tone={row.remaining > 0 ? 'bad' : undefined} />
+                                    {row.netPaid > 0 && <InfoRow label="Method" value={row.method} />}
+                                    {row.isLate && <InfoRow label="Paid late by" value={`${row.daysLate} day${row.daysLate === 1 ? '' : 's'}`} tone="warn" />}
+                                    {!isUnaccounted && row.completedTxs.map((tx) => (
+                                        <InfoRow key={tx.id} label={formatDateTimeIST(tx.transaction_date)} value={`${formatPaise(tx.amount)} · ${paymentMethodLabel(tx)}`} />
+                                    ))}
+                                    <View style={styles.actions}>
+                                        {row.netPaid > 0 && <ReportExport admin membershipId={membership.id} cycle={month} style={styles.action}><Text style={styles.actionText}>Receipt</Text></ReportExport>}
+                                        {isUnaccounted && row.cashCollection && (
+                                            <>
+                                                <TouchableOpacity style={styles.action} onPress={() => onEditCash(row.cashCollection!)} accessibilityRole="button">
+                                                    <Text style={styles.actionText}>Edit Cash</Text>
+                                                </TouchableOpacity>
+                                                <TouchableOpacity style={[styles.action, { borderColor: '#FECACA' }]} onPress={() => onDeleteCash(row.cashCollection!)} accessibilityRole="button">
+                                                    <Text style={[styles.actionText, { color: '#B91C1C' }]}>Delete</Text>
+                                                </TouchableOpacity>
+                                            </>
+                                        )}
+                                    </View>
+                                </View>
+                            )}
+                        </View>
+                    );
+                })}
+                {totalPages > 1 && (
+                    <View style={styles.pages}>
+                        <TouchableOpacity style={[styles.action, currentPage === 0 && { opacity: 0.4 }]} disabled={currentPage === 0} onPress={() => setPage(currentPage - 1)} accessibilityRole="button">
+                            <Text style={styles.actionText}>Earlier</Text>
+                        </TouchableOpacity>
+                        <Text style={styles.monthSub}>Page {currentPage + 1} of {totalPages}</Text>
+                        <TouchableOpacity style={[styles.action, currentPage >= totalPages - 1 && { opacity: 0.4 }]} disabled={currentPage >= totalPages - 1} onPress={() => setPage(currentPage + 1)} accessibilityRole="button">
+                            <Text style={styles.actionText}>Later</Text>
                         </TouchableOpacity>
                     </View>
-                </View>
-            </View>
+                )}
+            </Section>
+
+            <ReportExport admin membershipId={membership.id} csv={handleExport} style={styles.export}>
+                <Icon name="download" />
+                <Text style={styles.actionText}>Download PDF / CSV</Text>
+            </ReportExport>
         </View>
     );
 }
 
+const ROADMAP_TEXT = { paid: '#FFFFFF', partial: '#854D0E', overdue: '#B91C1C', future: '#64748B' } as const;
+const METHODS: MethodFilter[] = ['All', 'Recorded by office', 'Cash', 'UPI', 'Bank Transfer', 'Cheque', 'Online'];
+
 const styles = StyleSheet.create({
-    root: {
-        gap: 16,
-    },
-    emptyState: {
-        backgroundColor: '#FFFFFF',
-        borderRadius: 12,
-        padding: 28,
-        borderWidth: 1,
-        borderColor: AdminColors.slate100,
-        alignItems: 'center',
-        ...softElevation,
-    },
-    emptyTitle: {
-        fontFamily: 'SpaceGrotesk_600SemiBold',
-        fontSize: 16,
-        color: AdminColors.textPrimary,
-        marginBottom: 8,
-    },
-    emptyText: {
-        fontFamily: 'Inter_400Regular',
-        fontSize: 14,
-        color: AdminColors.slate500,
-        textAlign: 'center',
-        lineHeight: 20,
-    },
-    roadmapCard: {
-        backgroundColor: '#FFFFFF',
-        borderRadius: 12,
-        padding: 20,
-        borderWidth: 1,
-        borderColor: AdminColors.slate100,
-        ...softElevation,
-    },
-    roadmapHeaderRow: {
-        marginBottom: 12,
-    },
-    roadmapTitle: {
-        fontFamily: 'SpaceGrotesk_600SemiBold',
-        fontSize: 18,
-        color: AdminColors.primary,
-    },
-    roadmapSubtitle: {
-        fontFamily: 'Inter_400Regular',
-        fontSize: 14,
-        color: AdminColors.slate400,
-        marginTop: 2,
-    },
-    legendRow: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: 12,
-        marginBottom: 16,
-    },
-    legendItem: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-    },
-    legendDot: {
-        width: 12,
-        height: 12,
-        borderRadius: 2,
-    },
-    legendText: {
-        fontFamily: 'Inter_500Medium',
-        fontSize: 10,
-        color: AdminColors.textPrimary,
-    },
-    roadmapGrid: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: GRID_GAP,
-    },
-    roadmapCell: {
-        borderRadius: 8,
-        alignItems: 'center',
-        justifyContent: 'center',
-        position: 'relative',
-    },
-    roadmapPaid: {
-        backgroundColor: AdminColors.secondary,
-    },
-    roadmapPartial: {
-        backgroundColor: 'rgba(250,204,21,0.2)',
-        borderWidth: 2,
-        borderColor: '#FACC15',
-    },
-    roadmapOverdue: {
-        backgroundColor: 'rgba(186,26,26,0.1)',
-        borderWidth: 2,
-        borderColor: '#BA1A1A',
-    },
-    roadmapFuture: {
-        backgroundColor: AdminColors.slate100,
-    },
-    roadmapWinner: {
-        borderWidth: 2,
-        borderColor: WINNER_HIGHLIGHT.border,
-    },
-    roadmapCellText: {
-        fontFamily: 'Inter_700Bold',
-        fontSize: 11,
-    },
-    roadmapWinnerBadge: {
-        position: 'absolute',
-        top: -4,
-        right: -4,
-        width: 14,
-        height: 14,
-        borderRadius: 7,
-        backgroundColor: WINNER_HIGHLIGHT.badgeBg,
-        borderWidth: 1,
-        borderColor: WINNER_HIGHLIGHT.border,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    roadmapWinnerText: {
-        fontFamily: 'Inter_700Bold',
-        fontSize: 7,
-        color: WINNER_HIGHLIGHT.badgeText,
-    },
-    filtersCard: {
-        gap: 10,
-    },
-    filtersRow: {
-        flexDirection: 'row',
-        gap: 10,
-        alignItems: 'flex-start',
-    },
-    filterSelectWrap: {
-        flex: 1,
-        position: 'relative',
-        zIndex: 10,
-    },
-    filterSelect: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        backgroundColor: '#FFFFFF',
-        borderWidth: 1,
-        borderColor: '#BEC8CE',
-        borderRadius: 8,
-        paddingHorizontal: 14,
-        paddingVertical: 10,
-        minHeight: 42,
-    },
-    filterSelectText: {
-        fontFamily: 'Inter_400Regular',
-        fontSize: 14,
-        color: AdminColors.textPrimary,
-        flex: 1,
-        marginRight: 8,
-    },
-    filterDropdown: {
-        position: 'absolute',
-        top: 44,
-        left: 0,
-        right: 0,
-        backgroundColor: '#FFFFFF',
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: '#BEC8CE',
-        zIndex: 100,
-        elevation: 8,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.12,
-        shadowRadius: 8,
-    },
-    filterOption: {
-        paddingHorizontal: 14,
-        paddingVertical: 10,
-        borderBottomWidth: 1,
-        borderBottomColor: AdminColors.slate100,
-    },
-    filterOptionActive: {
-        backgroundColor: 'rgba(1,120,158,0.08)',
-    },
-    filterOptionText: {
-        fontFamily: 'Inter_400Regular',
-        fontSize: 14,
-        color: AdminColors.textPrimary,
-    },
-    filterOptionTextActive: {
-        fontFamily: 'Inter_600SemiBold',
-        color: AdminColors.primaryContainer,
-    },
-    exportBtn: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 8,
-        backgroundColor: '#FFFFFF',
-        borderWidth: 1,
-        borderColor: AdminColors.primaryContainer,
-        borderRadius: 8,
-        paddingVertical: 10,
-        paddingHorizontal: 12,
-        minHeight: 42,
-    },
-    exportBtnText: {
-        fontFamily: 'Inter_600SemiBold',
-        fontSize: 12,
-        color: AdminColors.primaryContainer,
-        letterSpacing: 0.3,
-    },
-    tableCard: {
-        backgroundColor: '#FFFFFF',
-        borderRadius: 16,
-        borderWidth: 1,
-        borderColor: AdminColors.slate100,
-        overflow: 'hidden',
-        ...softElevation,
-    },
-    tableHeadRow: {
-        flexDirection: 'row',
-        backgroundColor: '#EFF4FF',
-        paddingHorizontal: 16,
-        paddingVertical: 12,
-        borderBottomWidth: 1,
-        borderBottomColor: '#BEC8CE',
-    },
-    tableHeadText: {
-        flex: 1,
-        fontFamily: 'Inter_600SemiBold',
-        fontSize: 11,
-        color: '#3F484E',
-        letterSpacing: 0.5,
-    },
-    tableHeadRight: {
-        textAlign: 'right',
-    },
-    noResults: {
-        padding: 24,
-        alignItems: 'center',
-    },
-    noResultsText: {
-        fontFamily: 'Inter_400Regular',
-        fontSize: 14,
-        color: AdminColors.slate500,
-    },
-    cycleCard: {
-        paddingHorizontal: 16,
-        paddingVertical: 14,
-        borderBottomWidth: 1,
-        borderBottomColor: AdminColors.slate100,
-    },
-    cycleCardWinner: {
-        backgroundColor: 'rgba(254,243,199,0.5)',
-        borderLeftWidth: 4,
-        borderLeftColor: '#FACC15',
-    },
-    cycleCardTop: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'flex-start',
-        marginBottom: 12,
-    },
-    cycleLeft: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-    },
-    cycleNumber: {
-        fontFamily: 'Inter_600SemiBold',
-        fontSize: 16,
-        color: AdminColors.primary,
-    },
-    winnerPill: {
-        backgroundColor: WINNER_HIGHLIGHT.badgeBg,
-        paddingHorizontal: 6,
-        paddingVertical: 2,
-        borderRadius: 4,
-        borderWidth: 1,
-        borderColor: WINNER_HIGHLIGHT.border,
-    },
-    winnerPillText: {
-        fontFamily: 'Inter_700Bold',
-        fontSize: 8,
-        color: WINNER_HIGHLIGHT.badgeText,
-        letterSpacing: 0.5,
-    },
-    statusBadge: {
-        paddingHorizontal: 10,
-        paddingVertical: 4,
-        borderRadius: 100,
-        backgroundColor: AdminColors.slate100,
-    },
-    statusPaid: {
-        backgroundColor: 'rgba(0,106,101,0.1)',
-    },
-    statusWon: {
-        backgroundColor: 'rgba(250,204,21,0.2)',
-    },
-    statusOverdue: {
-        backgroundColor: 'rgba(186,26,26,0.1)',
-    },
-    statusPartial: {
-        backgroundColor: 'rgba(250,204,21,0.2)',
-    },
-    statusBadgeText: {
-        fontFamily: 'Inter_700Bold',
-        fontSize: 9,
-        letterSpacing: 0.5,
-        color: AdminColors.slate500,
-    },
-    cycleCardGrid: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: 12,
-    },
-    cycleField: {
-        width: '46%',
-    },
-    fieldLabel: {
-        fontFamily: 'Inter_500Medium',
-        fontSize: 10,
-        color: AdminColors.slate400,
-        letterSpacing: 0.3,
-        marginBottom: 2,
-    },
-    fieldValue: {
-        fontFamily: 'Inter_400Regular',
-        fontSize: 13,
-        color: '#475569',
-    },
-    fieldValueBold: {
-        fontFamily: 'Inter_600SemiBold',
-        color: AdminColors.textPrimary,
-    },
-    prizeAdjusted: {
-        fontFamily: 'Inter_400Regular',
-        fontSize: 10,
-        color: AdminColors.slate400,
-        marginTop: 2,
-    },
-    lateSubtext: {
-        fontFamily: 'Inter_500Medium',
-        fontSize: 10,
-        color: '#BA1A1A',
-        marginTop: 8,
-    },
-    expandedPanel: {
-        backgroundColor: '#F8F9FF',
-        paddingHorizontal: 16,
-        paddingVertical: 12,
-        borderBottomWidth: 1,
-        borderBottomColor: AdminColors.slate100,
-    },
-    detailRow: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        paddingVertical: 4,
-    },
-    detailLabel: {
-        fontFamily: 'Inter_500Medium',
-        fontSize: 13,
-        color: AdminColors.slate500,
-    },
-    detailValue: {
-        fontFamily: 'Inter_600SemiBold',
-        fontSize: 13,
-        color: AdminColors.textPrimary,
-    },
-    cashActions: {
-        flexDirection: 'row',
-        gap: 8,
-        marginTop: 8,
-    },
-    cashActionBtn: {
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderRadius: 6,
-        borderWidth: 1,
-        borderColor: AdminColors.primaryContainer,
-    },
-    cashDeleteBtn: {
-        borderColor: '#FECACA',
-    },
-    cashActionText: {
-        fontFamily: 'Inter_600SemiBold',
-        fontSize: 12,
-        color: AdminColors.primaryContainer,
-    },
-    txMiniRow: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        paddingVertical: 4,
-        marginTop: 4,
-    },
-    txMiniDate: {
-        fontFamily: 'Inter_400Regular',
-        fontSize: 12,
-        color: AdminColors.slate500,
-    },
-    txMiniAmount: {
-        fontFamily: 'SpaceGrotesk_600SemiBold',
-        fontSize: 12,
-        color: '#16A34A',
-    },
-    pagination: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        gap: 8,
-        paddingHorizontal: 16,
-        paddingVertical: 14,
-        borderTopWidth: 1,
-        borderTopColor: AdminColors.slate100,
-    },
-    paginationText: {
-        fontFamily: 'Inter_600SemiBold',
-        fontSize: 11,
-        color: AdminColors.slate400,
-        flexShrink: 1,
-    },
-    paginationBtns: {
-        flexDirection: 'row',
-        gap: 6,
-    },
-    pageBtn: {
-        width: 32,
-        height: 32,
-        borderRadius: 6,
-        borderWidth: 1,
-        borderColor: '#BEC8CE',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    pageBtnActive: {
-        borderColor: AdminColors.primary,
-        backgroundColor: 'rgba(0,94,125,0.05)',
-    },
-    pageBtnDisabled: {
-        opacity: 0.4,
-    },
-    pageBtnText: {
-        fontFamily: 'Inter_600SemiBold',
-        fontSize: 12,
-        color: '#475569',
-    },
-    pageBtnTextActive: {
-        color: AdminColors.primary,
-        fontFamily: 'Inter_700Bold',
-    },
+    roadmapGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: GRID_GAP, paddingVertical: 12 },
+    roadmapCell: { borderRadius: 10, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
+    roadmapCellText: { fontFamily: 'Inter_700Bold', fontSize: 13 },
+    roadmapWinner: { borderWidth: 2.5, borderColor: '#F59E0B' },
+    paid: { backgroundColor: '#15803D', borderColor: '#15803D' },
+    partial: { backgroundColor: '#FEF3C7', borderColor: '#FACC15' },
+    overdue: { backgroundColor: '#FEE2E2', borderColor: '#F87171' },
+    future: { backgroundColor: '#F1F5F9', borderColor: '#E2E8F0' },
+    legendRow: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 14, rowGap: 6, paddingBottom: 12 },
+    legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    legendDot: { width: 12, height: 12, borderRadius: 4, borderWidth: 1 },
+    legendText: { fontFamily: 'Inter_500Medium', fontSize: 12, color: '#475569' },
+    month: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 64, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#EEF2F6' },
+    monthTitle: { fontFamily: 'Inter_600SemiBold', fontSize: 15, color: '#0B1C30' },
+    monthSub: { fontFamily: 'Inter_400Regular', fontSize: 13, color: '#475569' },
+    expanded: { marginBottom: 12, paddingHorizontal: 12, paddingBottom: 10, borderRadius: 12, backgroundColor: '#F8FAFC' },
+    actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 10 },
+    action: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 16, borderRadius: 11, borderWidth: 1, borderColor: '#CBD5E1', backgroundColor: '#FFFFFF' },
+    actionText: { fontFamily: 'Inter_600SemiBold', fontSize: 14, color: AdminColors.primaryContainer },
+    pages: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 12 },
+    export: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 50, borderRadius: 13, borderWidth: 1, borderColor: AdminColors.primaryContainer, backgroundColor: '#FFFFFF' },
 });

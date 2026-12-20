@@ -1,15 +1,15 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { View, Text, ScrollView, StyleSheet, TouchableOpacity, TextInput, Modal, Animated, Platform, KeyboardAvoidingView, Alert, Switch, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { AppLogo } from '../../components/AppLogo';
 import Svg, { Path } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { Colors } from '../../lib/constants';
 import { supabase } from '../../lib/supabase';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { apiPostAdmin } from '../../lib/api';
 import { searchCustomers } from '../../lib/customerSearch';
 import { LoadErrorBanner } from '../../components/admin/LoadErrorBanner';
+import { AdminHeader, HeaderAction, ListRow, Section } from '../../components/admin/ui';
 
 type CustomerType = 'Individual' | 'Company';
 
@@ -37,7 +37,6 @@ const TOP_CITIES = [
 export default function AdminCustomers() {
   const router = useRouter();
   const [searchQuery, setSearchQuery] = useState(persistedCustomerSearch);
-  const [activeFilter, setActiveFilter] = useState('All Customers');
   const [isModalVisible, setModalVisible] = useState(false);
   const [customers, setCustomers] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
@@ -80,6 +79,10 @@ export default function AdminCustomers() {
     }).start();
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
   };
+
+  // Home opens this form directly with ?new=1.
+  const { new: openNew, at } = useLocalSearchParams<{ new?: string; at?: string }>();
+  useEffect(() => { if (openNew) openModal(); }, [openNew, at]);
 
   const closeModal = (discardChanges = false) => {
     if (isFormDirty && !discardChanges) {
@@ -253,13 +256,9 @@ export default function AdminCustomers() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      {/* Top App Bar */}
-      <View style={styles.appBar}>
-        <View style={styles.appBarLeft}>
-          <AppLogo size={36} />
-          <Text style={styles.appBarTitle}>VSYK CHITS</Text>
-        </View>
-      </View>
+      <AdminHeader title="Customers" subtitle={loadFailed ? undefined : `${customers.length} registered`}>
+        <HeaderAction icon="plus" text="Add" label="Add new customer" onPress={openModal} />
+      </AdminHeader>
 
       <ScrollView
         ref={listRef}
@@ -305,86 +304,35 @@ export default function AdminCustomers() {
               </TouchableOpacity>
             )}
           </View>
-
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filtersScroll} contentContainerStyle={styles.filtersContent}>
-            {['All Customers'].map((filter) => (
-              <TouchableOpacity
-                key={filter}
-                style={[styles.filterBtn, activeFilter === filter && styles.filterBtnActive]}
-                onPress={() => {
-                  setActiveFilter(filter);
-                  Haptics.selectionAsync();
-                }}
-              >
-                <Text style={[styles.filterBtnText, activeFilter === filter && styles.filterBtnTextActive]}>
-                  {filter}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-        </View>
-
-        {/* Bento Grid - Stats */}
-        <View style={styles.statsGrid}>
-          <View style={styles.statCard}>
-            <Text style={styles.statLabel}>TOTAL CUSTOMERS</Text>
-            <Text style={styles.statHeadline}>{customers.length}</Text>
-            <View style={styles.statTrendRow}>
-              <Svg width={12} height={12} viewBox="0 0 24 24" fill="#22C55E">
-                <Path d="M16 6l2.29 2.29-4.88 4.88-4-4L2 16.59 3.41 18l6-6 4 4 6.3-6.29L22 12V6z" />
-              </Svg>
-              <Text style={styles.statTrendText}>Registered with VSYK</Text>
-            </View>
-          </View>
         </View>
 
         {/* Customer List */}
         <View style={styles.listContainer}>
-          <Text style={styles.sectionTitle}>{searchQuery.trim() ? `Search results (${filteredCustomers.length})` : 'Recent Customers'}</Text>
+          <Text style={styles.sectionTitle}>{searchQuery.trim() ? `Search results (${filteredCustomers.length})` : 'All customers, newest first'}</Text>
 
           {filteredCustomers.length === 0 ? (
             <Text style={{ fontFamily: 'Inter_500Medium', color: '#64748B', textAlign: 'center', marginTop: 20 }}>No customers found matching your criteria.</Text>
           ) : (
-            filteredCustomers.map((c) => (
-              <TouchableOpacity 
-                key={c.id}
-                style={styles.customerCard} 
-                activeOpacity={0.7}
-                onPress={() => {
-                  if (Platform.OS === 'web' && typeof window !== 'undefined') {
-                    window.history.pushState(window.history.state, '', window.location.href);
-                  }
-                  router.push(`/(admin)/customers/${c.id}`);
-                }}
-              >
-                <View style={styles.customerInfo}>
-                  <View style={styles.customerAvatar}>
-                    <Text style={styles.customerInitials}>{c.full_name?.substring(0, 2).toUpperCase()}</Text>
-                  </View>
-                  <View>
-                    <Text style={styles.customerName}>{c.full_name}</Text>
-                    <Text style={styles.customerDetails}>ID: {c.customer_id} • {c.customer_type}</Text>
-                  </View>
-                </View>
-              </TouchableOpacity>
-            ))
+            <Section>
+              {filteredCustomers.map((c, index) => (
+                <ListRow
+                  key={c.id}
+                  title={c.full_name}
+                  detail={[c.customer_id, c.phone, c.customer_type === 'Company' ? 'Company' : ''].filter(Boolean).join(' · ')}
+                  last={index === filteredCustomers.length - 1}
+                  onPress={() => {
+                    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+                      window.history.pushState(window.history.state, '', window.location.href);
+                    }
+                    router.push(`/(admin)/customers/${c.id}`);
+                  }}
+                />
+              ))}
+            </Section>
           )}
         </View>
 
       </ScrollView>
-
-      {/* FAB to open Add Customer */}
-      <TouchableOpacity
-        style={styles.fab}
-        onPress={openModal}
-        activeOpacity={0.9}
-        accessibilityRole="button"
-        accessibilityLabel="Add new customer"
-      >
-        <Svg width={24} height={24} viewBox="0 0 24 24" fill="#FFFFFF">
-          <Path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" />
-        </Svg>
-      </TouchableOpacity>
 
       {/* Add New Customer Modal */}
       <Modal transparent visible={isModalVisible} animationType="fade" onRequestClose={() => closeModal()}>

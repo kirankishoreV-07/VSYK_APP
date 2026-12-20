@@ -1,12 +1,14 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { View, Text, ScrollView, StyleSheet, TouchableOpacity, Modal, TextInput, Platform, KeyboardAvoidingView, ActivityIndicator, RefreshControl, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { AppLogo } from '../../../components/AppLogo';
 import Svg, { Path } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { supabase } from '../../../lib/supabase';
 import { LoadErrorBanner } from '../../../components/admin/LoadErrorBanner';
+import { AdminHeader, Chips, Empty, HeaderAction, ListRow, Pill, Section } from '../../../components/admin/ui';
+
+const STATUS_ORDER = ['active', 'draft', 'completed', 'cancelled'];
 import DateTimePicker from '@react-native-community/datetimepicker';
 
 export default function AdminGroups() {
@@ -56,6 +58,7 @@ export default function AdminGroups() {
 
   // Live Data State
   const [groups, setGroups] = useState<any[]>([]);
+  const [statusFilter, setStatusFilter] = useState('all');
   const [refreshing, setRefreshing] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -210,74 +213,31 @@ export default function AdminGroups() {
     return { accountedGroups: accounted, unaccountedGroups: unaccounted };
   }, [groups]);
 
-  const renderGroupCard = (group: any, isUnaccounted = false) => {
+  const renderGroupCard = (group: any, isUnaccounted = false, last = false) => {
     const filledShares = getGroupShares(group);
-    const groupCapacity = group.capacity || 50;
-    const fillPct = Math.min(100, (filledShares / groupCapacity) * 100);
-
+    const status = group.status || 'active';
     return (
-      <TouchableOpacity
+      <ListRow
         key={group.id}
-        style={[styles.groupCard, isUnaccounted && styles.groupCardUnaccounted]}
-        activeOpacity={0.9}
+        title={group.name}
+        detail={[
+          `₹${(Number(group.value) / 100).toLocaleString('en-IN')} · ${group.duration_months} months`,
+          `${filledShares} of ${group.capacity || 50} shares filled${group.group_code ? ` · ${group.group_code}` : ''}`,
+          group.start_date ? `Started ${new Date(group.start_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}` : 'Start date not set',
+        ].join('\n')}
+        pill={{ label: status.charAt(0).toUpperCase() + status.slice(1), tone: status === 'active' ? 'good' : status === 'draft' ? 'warn' : 'muted' }}
         onPress={() => router.push(`/(admin)/groups/${group.group_code || group.id}`)}
+        last={last}
       >
-        <View style={styles.cardTop}>
-          <View>
-            <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-              <View style={[styles.badge, { backgroundColor: group.status === 'active' ? 'rgba(84, 250, 239, 0.3)' : 'rgba(241, 245, 249, 1)' }]}>
-                <Text style={[styles.badgeText, { color: group.status === 'active' ? '#00716b' : '#64748B' }]}>{group.status?.toUpperCase() || 'ACTIVE'}</Text>
-              </View>
-              {isUnaccounted && (
-                <View style={[styles.badge, { backgroundColor: '#E0F2FE' }]}>
-                  <Text style={[styles.badgeText, { color: '#005E7D' }]}>💵 CASH ONLY</Text>
-                </View>
-              )}
-            </View>
-            <Text style={styles.groupName}>{group.name}</Text>
-          </View>
-          <View style={{ alignItems: 'flex-end' }}>
-            <Text style={styles.labelSmall}>Group ID</Text>
-            <Text style={styles.idText}>{group.group_code ? `#${group.group_code}` : 'Not set'}</Text>
-          </View>
-        </View>
-
-        <View style={styles.valueRow}>
-          <Text style={styles.valueText}>₹{(Number(group.value) / 100).toLocaleString('en-IN')}</Text>
-          <Text style={styles.labelSmall}>Total Value</Text>
-        </View>
-
-        <View style={styles.progressSection}>
-          <View style={styles.progressHeader}>
-            <Text style={styles.labelSmall}>Enrollment</Text>
-            <Text style={styles.labelSmall}>{group.duration_months} Months</Text>
-          </View>
-          <View style={styles.progressBarBg}>
-            <View
-              style={[
-                styles.progressBarFill,
-                {
-                  width: `${fillPct}%`,
-                  backgroundColor: '#01789E',
-                },
-              ]}
-            />
-          </View>
-        </View>
-
-        <View style={styles.cardFooter}>
-          <View>
-            <Text style={styles.footerLabel}>START DATE</Text>
-            <Text style={styles.footerVal}>{group.start_date || 'TBD'}</Text>
-          </View>
-          <View style={{ alignItems: 'flex-end' }}>
-            <Text style={styles.footerLabel}>SHARES</Text>
-            <Text style={styles.footerVal}>{filledShares} / {groupCapacity}</Text>
-          </View>
-        </View>
-      </TouchableOpacity>
+        {isUnaccounted && <Pill label="Cash only" tone="info" />}
+      </ListRow>
     );
   };
+
+  const shownGroups = (list: any[]) => list
+    .filter((g) => statusFilter === 'all' || (g.status || 'active') === statusFilter)
+    .sort((a, b) => STATUS_ORDER.indexOf(a.status || 'active') - STATUS_ORDER.indexOf(b.status || 'active'));
+  const statusCount = (status: string) => groups.filter((g) => (g.status || 'active') === status).length;
 
   const parsePickerDate = (dateStr: string) => {
     if (!dateStr) return null;
@@ -422,6 +382,10 @@ export default function AdminGroups() {
     setModalVisible(true);
   };
 
+  // Home opens this form directly with ?new=1.
+  const { new: openNew, at } = useLocalSearchParams<{ new?: string; at?: string }>();
+  useEffect(() => { if (openNew) openModal(); }, [openNew, at]);
+
   const isFormDirty = [
     groupCode, groupName, agentInCharge, description, agrNumber, agrDate, psoNumber, psoDate,
     fdNumber, fdDate, cdraNumber, fdClosingDate, startDate, endDate, bankName, chitAmount,
@@ -447,63 +411,38 @@ export default function AdminGroups() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      {/* Top App Bar */}
-      <View style={styles.appBar}>
-        <View style={styles.appBarLeft}>
-          <AppLogo size={36} />
-          <Text style={styles.appBarTitle}>VSYK CHITS</Text>
-        </View>
-      </View>
+      <AdminHeader title="Chit groups" subtitle={loadFailed ? undefined : `${statusCount('active')} active of ${groups.length}`}>
+        <HeaderAction icon="plus" text="New group" label="Create a new chit group" onPress={openModal} />
+      </AdminHeader>
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#005E7D" />}
       >
-
         <LoadErrorBanner visible={loadFailed} onRetry={() => { void fetchGroups(); }} />
-        <View style={styles.headerArea}>
-          <Text style={styles.pageTitle}>Active Chit Groups</Text>
-          <Text style={styles.pageSubtitle}>Manage and monitor your ongoing auction cycles.</Text>
-        </View>
-
-        <View style={styles.grid}>
-          {/* Add New Group Action Card */}
-          <TouchableOpacity style={styles.addCard} onPress={openModal} activeOpacity={0.7}>
-            <View style={styles.addIconBox}>
-              <Svg width={32} height={32} viewBox="0 0 24 24" fill="#005E7D">
-                <Path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" />
-              </Svg>
-            </View>
-            <Text style={styles.addTitle}>Initialize New Group</Text>
-            <Text style={styles.addSubtitle}>Configure Duration & Slots</Text>
-          </TouchableOpacity>
-
-          {groups.length === 0 ? (
-            <View style={{ alignItems: 'center', marginTop: 40 }}>
-              <Text style={{ fontFamily: 'Inter_400Regular', color: '#64748B' }}>No active groups initialized yet.</Text>
-            </View>
-          ) : (
-            <>
-              {accountedGroups.length > 0 && (
-                <View style={styles.listSectionBlock}>
-                  <Text style={styles.listSectionTitle}>💳 Accounted Chits</Text>
-                  <Text style={styles.listSectionSubtitle}>Payments recorded in the app</Text>
-                  {accountedGroups.map((group) => renderGroupCard(group, false))}
-                </View>
-              )}
-
-              {unaccountedGroups.length > 0 && (
-                <View style={styles.listSectionBlock}>
-                  <Text style={styles.listSectionTitle}>💵 Unaccounted Chits (Cash Only)</Text>
-                  <Text style={styles.listSectionSubtitle}>Physical cash collections with denomination tracking</Text>
-                  {unaccountedGroups.map((group) => renderGroupCard(group, true))}
-                </View>
-              )}
-            </>
-          )}
-        </View>
-
+        {groups.length === 0 && !loadFailed ? (
+          <Section><Empty text="No chit groups yet. Press New group to create the first one." /></Section>
+        ) : (
+          <>
+            <Chips
+              active={statusFilter}
+              onChange={setStatusFilter}
+              options={[
+                { key: 'all', label: 'All', count: groups.length },
+                ...STATUS_ORDER.filter((status) => statusCount(status) > 0).map((status) => ({ key: status, label: status.charAt(0).toUpperCase() + status.slice(1), count: statusCount(status) })),
+              ]}
+            />
+            {([
+              ['Accounted chits', 'Payments recorded in the app', shownGroups(accountedGroups), false],
+              ['Unaccounted chits (cash only)', 'Cash collections with note counts', shownGroups(unaccountedGroups), true],
+            ] as const).map(([title, hint, list, cash]) => list.length > 0 && (
+              <Section key={title} title={title} hint={hint}>
+                {list.map((group, index) => renderGroupCard(group, cash, index === list.length - 1))}
+              </Section>
+            ))}
+          </>
+        )}
       </ScrollView>
 
       {/* Full Screen Modal */}
@@ -930,7 +869,7 @@ const styles = StyleSheet.create({
   appBarTitle: { fontFamily: 'SpaceGrotesk_700Bold', fontSize: 20, color: '#155E75', letterSpacing: -0.5 },
   iconButton: { padding: 8, borderRadius: 20 },
 
-  scrollContent: { padding: 20, paddingBottom: 120 },
+  scrollContent: { padding: 16, gap: 18, paddingBottom: 120 },
   headerArea: { marginBottom: 24 },
   pageTitle: { fontFamily: 'SpaceGrotesk_600SemiBold', fontSize: 32, color: '#005E7D', letterSpacing: -0.5 },
   pageSubtitle: { fontFamily: 'Inter_400Regular', fontSize: 16, color: '#64748B', marginTop: 4 },

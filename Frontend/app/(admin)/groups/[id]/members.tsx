@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -10,7 +10,7 @@ import {
   RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { AppLogo } from '../../../../components/AppLogo';
+import { AdminHeader } from '../../../../components/admin/ui';
 import Svg, { Path } from 'react-native-svg';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../../../../lib/supabase';
@@ -25,8 +25,10 @@ import { useAdminParentBack } from '../../../../lib/hooks/admin/useAdminParentBa
 
 export default function GroupMembersPage() {
   const router = useRouter();
-  const { id } = useLocalSearchParams();
-  const handleParentBack = useAdminParentBack(`/(admin)/groups/${String(id || '')}` as any);
+  const { id, member: openMember, from } = useLocalSearchParams<{ id: string; member?: string; from?: string }>();
+  const handleParentBack = useAdminParentBack((from
+    ? `/(admin)/customers/${from}?tab=payments&chit=${openMember}`
+    : `/(admin)/groups/${String(id || '')}`) as any);
   const [group, setGroup] = useState<any>(null);
   const [members, setMembers] = useState<any[]>([]);
   const [auctions, setAuctions] = useState<any[]>([]);
@@ -127,6 +129,15 @@ export default function GroupMembersPage() {
     setShowPaymentModal(true);
   };
 
+  // "Record Payment" on a customer's page leads straight to that member.
+  const opened = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const index = members.findIndex((m) => m.id === openMember);
+    if (!openMember || index < 0 || opened.current === openMember) return;
+    opened.current = openMember;
+    openMemberTransactions(members[index], index + 1);
+  }, [members, openMember]);
+
   const handleClosePaymentModal = () => {
     setShowPaymentModal(false);
     setSelectedMember(null);
@@ -179,25 +190,12 @@ export default function GroupMembersPage() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <View style={styles.appBar}>
-        <TouchableOpacity
-          style={styles.backBtn}
-          onPress={handleBack}
-          accessibilityRole="button"
-          accessibilityLabel="Back to group details"
-        >
-          <Svg width={24} height={24} viewBox="0 0 24 24" fill="#0F172A">
-            <Path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" />
-          </Svg>
-        </TouchableOpacity>
-        <AppLogo size={36} />
-        <View style={styles.headerTitleBox}>
-          <Text style={styles.appBarTitle} numberOfLines={1}>
-            {group?.name || 'Group'}
-          </Text>
-          <Text style={styles.appBarSubtitle}>Enrolled Members</Text>
-        </View>
-      </View>
+      <AdminHeader
+        title={group?.name || 'Group'}
+        subtitle={`Members and payments · ${members.length}`}
+        onBack={handleBack}
+        backLabel={from ? 'Back to customer' : 'Back to group details'}
+      />
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
@@ -209,7 +207,7 @@ export default function GroupMembersPage() {
         <LoadErrorBanner visible={loadFailed} onRetry={() => { void onRefresh(); }} />
         <View style={styles.membersSection}>
           <Text style={styles.sectionTitle}>Enrolled Members ({members.length})</Text>
-          <Text style={styles.sectionHelper}>Tap a member to view transaction history.</Text>
+          <Text style={styles.sectionHelper}>Tap a member to see payments or record a new one.</Text>
 
           {members.length === 0 ? (
             <Text style={styles.emptyNote}>

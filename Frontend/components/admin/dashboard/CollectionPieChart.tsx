@@ -97,13 +97,13 @@ function OverviewPanel({ data }: { data: CollectionPieData }) {
 
       <View style={st.sourceSplitRow}>
         <View style={st.sourceSplitItem}>
-          <Text style={st.sourceSplitLabel}>ONLINE INSTALLMENTS</Text>
+          <Text style={st.sourceSplitLabel}>ACCOUNTED CHITS</Text>
           <Text style={st.sourceSplitVal}>{formatPaise(sourceTotal.installment)}</Text>
           <Text style={st.sourceSplitMeta}>{sourceTotal.installmentPct}% of total</Text>
         </View>
         <View style={st.sourceSplitDivider} />
         <View style={st.sourceSplitItem}>
-          <Text style={st.sourceSplitLabel}>CASH COLLECTIONS</Text>
+          <Text style={st.sourceSplitLabel}>CASH CHITS</Text>
           <Text style={st.sourceSplitVal}>{formatPaise(sourceTotal.cash)}</Text>
           <Text style={st.sourceSplitMeta}>{sourceTotal.cashPct}% of total</Text>
         </View>

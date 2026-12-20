@@ -1,4 +1,5 @@
 import ReportExport from '../../components/ReportExport';
+import { AdminHeader, Icon } from '../../components/admin/ui';
 import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, ScrollView, StyleSheet, TouchableOpacity, Platform, RefreshControl, Dimensions, Animated, LayoutAnimation, UIManager, TextInput, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -46,7 +47,7 @@ type GroupAnalytics = {
 
 export default function AdminReports() {
   const router = useRouter();
-  const handleBack = useAdminParentBack('/(admin)/settings');
+  const handleBack = useAdminParentBack('/(admin)/dashboard');
   const [refreshing, setRefreshing] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -342,27 +343,12 @@ export default function AdminReports() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       {/* Top App Bar */}
-      <View style={styles.appBar}>
-        <View style={styles.appBarLeft}>
-          <TouchableOpacity
-            onPress={handleBack}
-            style={{ width: 44, height: 44, marginLeft: -10, alignItems: 'center', justifyContent: 'center' }}
-            accessibilityRole="button"
-            accessibilityLabel="Back to settings"
-          >
-            <Svg width={24} height={24} viewBox="0 0 24 24" fill="#01789E">
-              <Path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" />
-            </Svg>
-          </TouchableOpacity>
-          <Text style={styles.appBarTitle}>Reports & Analytics</Text>
-        </View>
+      <AdminHeader title="Reports" subtitle="Collections, dividends and PDF reports" onBack={handleBack} backLabel="Back to home">
         <ReportExport admin csv={handleExport} style={styles.exportBtn}>
-          <Svg width={16} height={16} viewBox="0 0 24 24" fill="#005E7D">
-            <Path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
-          </Svg>
+          <Icon name="download" size={18} />
           <Text style={styles.exportBtnText}>Export</Text>
         </ReportExport>
-      </View>
+      </AdminHeader>
 
       <ScrollView 
         contentContainerStyle={styles.scrollContent}
@@ -379,7 +365,7 @@ export default function AdminReports() {
           </View>
           <View style={[styles.kpiCard, { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2E8F0' }]}>
             <Text style={styles.kpiLabel}>Dividends Distributed</Text>
-            <Text style={[styles.kpiValue, { color: '#DC2626' }]}>{formatPaise(summary.totalDividends)}</Text>
+            <Text style={[styles.kpiValue, { color: '#006A65' }]}>{formatPaise(summary.totalDividends)}</Text>
           </View>
           <View style={[styles.kpiCard, { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2E8F0' }]}>
             <Text style={styles.kpiLabel}>Active Groups</Text>
@@ -458,7 +444,7 @@ export default function AdminReports() {
                   </View>
                   <View style={{ alignItems: 'flex-end' }}>
                     <Text style={styles.kpiLabelSmall}>Dividends</Text>
-                    <Text style={[styles.kpiValueSmall, { color: '#DC2626' }]}>{formatPaise(group.totalDividends)}</Text>
+                    <Text style={[styles.kpiValueSmall, { color: '#006A65' }]}>{formatPaise(group.totalDividends)}</Text>
                   </View>
                 </View>
 

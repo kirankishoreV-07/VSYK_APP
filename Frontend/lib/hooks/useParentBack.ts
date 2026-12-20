@@ -12,14 +12,21 @@ import { usePreventRemove } from '@react-navigation/native';
  * everything here is tied to focus: the hardware-back listener only exists
  * while the screen is showing, and each visit starts fresh. Without that, Back
  * worked once and was dead on every later visit.
+ *
+ * `intercept` may handle Back inside the screen (e.g. return to its first
+ * section) by returning true.
  */
-export function useParentBack(parent: Href) {
+export function useParentBack(parent: Href, intercept?: () => boolean) {
   const router = useRouter();
   const [allowRemoval, setAllowRemoval] = useState(false);
   const [request, setRequest] = useState(0);
   const handled = useRef(0);
 
+  const interceptRef = useRef(intercept);
+  interceptRef.current = intercept;
+
   const goToParent = useCallback(() => {
+    if (interceptRef.current?.()) return;
     setAllowRemoval(true);
     setRequest((n) => n + 1);
   }, []);

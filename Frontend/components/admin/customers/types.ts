@@ -19,6 +19,14 @@ export interface Customer {
     customer_type: 'Individual' | 'Company';
     kyc_status: KYCStatus;
     created_at: string;
+    pan_number?: string | null;
+    aadhar_number?: string | null;
+    gstin_number?: string | null;
+    address_line1?: string | null;
+    address_line2?: string | null;
+    city?: string | null;
+    state?: string | null;
+    postal_code?: string | null;
 }
 
 export interface ChitGroup {
@@ -30,6 +38,10 @@ export interface ChitGroup {
     status: GroupStatus;
     start_date: string | null;
     accounting_type: AccountingType;
+    agr_number?: string | null;
+    agr_date?: string | null;
+    pso_number?: string | null;
+    pso_date?: string | null;
 }
 
 export interface ChitMember {

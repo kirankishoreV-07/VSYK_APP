@@ -301,3 +301,17 @@ export {
     getUnaccountedCycleDueAmount,
     isCycleCollectible,
 } from '../../../lib/chitPayments';
+
+/** How a payment was made, from what was actually recorded. */
+export function paymentMethodLabel(tx: { payment_method?: string | null; notes?: string | null; external_payment_id?: string | null }): string {
+    const method = (tx.payment_method || '').toLowerCase();
+    const known: Record<string, string> = {
+        cash: 'Cash', upi: 'UPI', bank_transfer: 'Bank Transfer', cheque: 'Cheque', manual: 'Recorded by office', razorpay: 'Online',
+    };
+    if (known[method]) return known[method];
+    const notes = (tx.notes || '').toLowerCase();
+    if (notes.includes('upi')) return 'UPI';
+    if (notes.includes('cash')) return 'Cash';
+    if (notes.includes('bank')) return 'Bank Transfer';
+    return tx.external_payment_id || /razorpay|order_|pay_|online/.test(notes) ? 'Online' : 'Recorded by office';
+}

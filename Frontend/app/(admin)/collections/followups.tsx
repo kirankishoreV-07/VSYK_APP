@@ -13,6 +13,8 @@ import { formatPaise } from '../../../lib/hooks/useDashboard';
 import { apiPostAdmin } from '../../../lib/api';
 import { useAdminParentBack } from '../../../lib/hooks/admin/useAdminParentBack';
 import { useFocusEffect } from '@react-navigation/native';
+import { AdminHeader, HeaderAction } from '../../../components/admin/ui';
+import { CollectionTabs } from '../../../components/admin/CollectionTabs';
 
 type Priority = 'high' | 'medium' | 'low';
 type Status = 'pending' | 'contacted' | 'promised' | 'collected' | 'no_response';
@@ -224,7 +226,7 @@ function QueueSummary({
 
 export default function CollectionsFollowupsScreen() {
   const router = useRouter();
-  const { groupId } = useLocalSearchParams<{ groupId?: string }>();
+  const { groupId, staff: openStaff, at } = useLocalSearchParams<{ groupId?: string; staff?: string; at?: string }>();
   const handleBack = useAdminParentBack(groupId ? '/(admin)/collections/followups' : '/(admin)/dashboard');
   const qc = useQueryClient();
   const { data: rows, isLoading, isError, error, refetch, isRefetching } = useTodaysFollowups();
@@ -233,6 +235,8 @@ export default function CollectionsFollowupsScreen() {
   const [filter, setFilter] = useState<QueueFilter>('open');
   const [staffModalVisible, setStaffModalVisible] = useState(false);
   const [generating, setGenerating] = useState(false);
+  // Home opens the staff list directly with ?staff=1.
+  useEffect(() => { if (openStaff) setStaffModalVisible(true); }, [openStaff, at]);
   const [search, setSearch] = useState('');
   const [staffFilter, setStaffFilter] = useState('all');
   const [sort, setSort] = useState<'priority' | 'amount' | 'overdue' | 'name'>('priority');
@@ -389,8 +393,9 @@ export default function CollectionsFollowupsScreen() {
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Go Record Payment', onPress: () => {
-            if (row.chit_members?.customer_id) {
-              router.push(`/(admin)/customers/${row.chit_members.customer_id}/groups`);
+            const member = row.chit_members;
+            if (member?.customer_id) {
+              router.push(`/(admin)/customers/${member.customer_id}?tab=payments&chit=${row.chit_member_id}&at=${Date.now()}` as any);
             }
           },
         },
@@ -400,25 +405,15 @@ export default function CollectionsFollowupsScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
-      <View style={styles.appBar}>
-        <TouchableOpacity
-          onPress={() => { Haptics.selectionAsync(); handleBack(); }}
-          style={styles.backBtn}
-          accessibilityRole="button"
-          accessibilityLabel={groupId ? 'Back to collection groups' : 'Back to dashboard'}
-        >
-          <Text style={{ fontSize: 20, color: Colors.primary }}>{'←'}</Text>
-        </TouchableOpacity>
-        <Text style={[styles.appBarTitle, { flex: 1 }]} numberOfLines={1}>{groupId ? groupName : 'Collections Follow-ups'}</Text>
-        <TouchableOpacity
-          onPress={() => setStaffModalVisible(true)}
-          style={styles.staffHeaderBtn}
-          accessibilityRole="button"
-          accessibilityLabel="Manage collection staff"
-        >
-          <Text style={styles.staffHeaderBtnText}>Staff</Text>
-        </TouchableOpacity>
-      </View>
+      <AdminHeader
+        title={groupId ? groupName : 'Collections'}
+        subtitle={groupId ? 'Customer follow-ups' : 'Unpaid dues and money from staff'}
+        onBack={groupId ? handleBack : undefined}
+        backLabel="Back to collection groups"
+      >
+        <HeaderAction icon="badge-account-outline" text="Staff" label="Manage collection staff" onPress={() => setStaffModalVisible(true)} />
+      </AdminHeader>
+      {!groupId && <CollectionTabs active="followups" pending={pendingStaffCollections} />}
 
       {isLoading ? (
         <View style={styles.loadingState}>
@@ -456,10 +451,8 @@ export default function CollectionsFollowupsScreen() {
             <View>
               {<View style={styles.operationsCard}>
                 <View style={styles.operationsCopy}>
-                  <Text style={styles.operationsEyebrow}>TODAY’S WORKLIST</Text>
-                  <Text style={styles.operationsTitle}>{groupId ? groupName : 'Collections by group'}</Text>
-                  <Text style={styles.operationsSub}>Completed auctions only · unpaid balances updated on refresh.</Text>
-                  <Text style={styles.operationsSub}>Pull down to refresh. Auto-refresh every 30 seconds.</Text>
+                  <Text style={styles.operationsTitle}>Today&apos;s worklist</Text>
+                  <Text style={styles.operationsSub}>Unpaid dues from finished auctions. Pull down to refresh.</Text>
                 </View>
                 <View style={styles.actionsRow}>
                   <TouchableOpacity style={[styles.primaryBtn, isRefetching && styles.primaryBtnDisabled]} onPress={handleGenerate} disabled={generating || isRefetching}>
@@ -478,19 +471,6 @@ export default function CollectionsFollowupsScreen() {
                   </TouchableOpacity>
                 </View>
               </View>}
-
-              {pendingStaffCollections > 0 && (
-                <TouchableOpacity
-                  style={styles.approvalBanner}
-                  onPress={() => router.push('/(admin)/collections/approvals' as any)}
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.approvalText}>
-                    {pendingStaffCollections} staff collection{pendingStaffCollections === 1 ? '' : 's'} to confirm
-                  </Text>
-                  <Text style={styles.approvalText}>{'→'}</Text>
-                </TouchableOpacity>
-              )}
 
               <QueueSummary analytics={analytics} unassignedCount={unassignedCount} />
 
@@ -1002,11 +982,6 @@ function AssignStaffModal({
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: '#F8FAFC' },
-  appBar: { height: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, backgroundColor: '#FFF', borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
-  backBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-  appBarTitle: { fontFamily: 'SpaceGrotesk_700Bold', fontSize: 16, color: '#0B1C30' },
-  staffHeaderBtn: { height: 36, minWidth: 54, paddingHorizontal: 12, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E8F5FA' },
-  staffHeaderBtnText: { fontFamily: 'Inter_600SemiBold', fontSize: 12, color: Colors.primary },
   listContent: { paddingBottom: 20 },
   advancedToggle: { alignSelf: 'flex-start', marginHorizontal: 16, marginBottom: 12, padding: 10, borderRadius: 8, backgroundColor: '#E8F5FA' },
   fieldLabel: { marginHorizontal: 16, marginBottom: 6, fontSize: 12, fontWeight: '600', color: '#526477' },
@@ -1102,8 +1077,6 @@ const styles = StyleSheet.create({
   paymentBtn: { minHeight: 46, paddingHorizontal: 10, borderRadius: 12, backgroundColor: Colors.primary, alignItems: 'center', justifyContent: 'center' },
   paymentBtnText: { fontFamily: 'Inter_600SemiBold', fontSize: 10.5, color: '#FFF' },
 
-  approvalBanner: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 48, marginHorizontal: 16, marginTop: 12, paddingHorizontal: 16, borderRadius: 12, backgroundColor: '#FFF7ED', borderWidth: 1, borderColor: '#FDBA74' },
-  approvalText: { fontFamily: 'Inter_600SemiBold', fontSize: 14, color: '#9A3412' },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' },
   modalCard: { backgroundColor: '#FFF', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, gap: 12, maxHeight: '85%' },
   modalTitle: { fontFamily: 'SpaceGrotesk_700Bold', fontSize: 18, color: '#0B1C30' },

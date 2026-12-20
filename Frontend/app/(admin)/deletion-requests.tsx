@@ -2,7 +2,7 @@ import { ActivityIndicator, Alert, RefreshControl, ScrollView, StyleSheet, Text,
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
-import Svg, { Path } from 'react-native-svg';
+import { AdminHeader } from '../../components/admin/ui';
 import { ErrorState } from '../../components/ErrorState';
 import { apiPostAdmin } from '../../lib/api';
 import { Colors, Shadows } from '../../lib/constants';
@@ -66,14 +66,7 @@ export default function DeletionRequestsScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <View style={styles.appBar}>
-        <TouchableOpacity onPress={handleBack} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Back to settings">
-          <Svg width={24} height={24} viewBox="0 0 24 24" fill={Colors.primary}>
-            <Path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" />
-          </Svg>
-        </TouchableOpacity>
-        <Text style={styles.title}>Deletion Requests</Text>
-      </View>
+      <AdminHeader title="Deletion requests" subtitle="Customers who asked to be deleted" onBack={handleBack} backLabel="Back to settings" />
 
       <ScrollView
         contentContainerStyle={styles.scroll}
